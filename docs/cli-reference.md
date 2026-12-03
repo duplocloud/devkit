@@ -149,11 +149,13 @@ re-probe on the next run instead of reusing the region already in `.env`.
 `--reset-license` blanks `Licensing__Token` and nothing else. The next run signs you in again in the
 browser, and the same address gets the same license back. Confirming a **different** address is not a
 harmless swap on a studio that is already set up: the studio's admin user, `DUPLO_ADMIN_TOKEN` and the
-workspace permissions all belong to the old address. So `run.sh` keeps the new license, leaves the admin email
-alone and stops, naming both ways out: `./run.sh --reset` to recreate the studio's admin as the new address
-(the license is kept; agents and data in the studio are wiped), or `./run.sh --reset-license` again and confirm
-the old address. Before the stack has been set up, or together with `--reset`, a different address simply
-becomes the admin login.
+workspace permissions all belong to the old address. So `run.sh` stores nothing (the new license is not
+saved, and the admin email is left alone) and stops, naming both ways out: `./run.sh --reset` to recreate the
+studio's admin as the new address (you confirm it in the browser again; agents and data in the studio are
+wiped), or `./run.sh --reset-license` again and confirm the old address. The same applies to a
+`--license <jwt>` for another address. Before the stack has been set up, a different address becomes the admin
+login with an `Admin email is now …` line; with `--reset` it simply becomes the admin login (`--reset` has
+already blanked the old one).
 
 Your `extensions/` directory is **never** touched by any of these — it is only ever on disk.
 

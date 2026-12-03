@@ -17,7 +17,7 @@
 #                                  second one for this address. Restore it with --license <jwt>, or let a later
 #                                  run sign in again in the browser, which hands back the same license for the
 #                                  same address. A license for ANOTHER address on a studio already set up is
-#                                  refused (the run keeps the license and stops): the studio's admin is the old
+#                                  refused (nothing is stored and the run stops): the studio's admin is the old
 #                                  address, so switching needs --reset too, which wipes the studio's data.
 #   ./run.sh --license <jwt>       use a license JWT you already have (no licensing call is made). Its email
 #                                  claim becomes the admin login.
@@ -673,10 +673,11 @@ if [ "$RESET_LICENSE" = 1 ]; then
     echo "    get it back by signing in again in the browser with the same address:" >&2
     echo "    $OLDLIC" >&2
   fi
-  # Replace rather than clear-then-maybe-write: a run that exits before the license block must not leave
-  # the key transiently empty.
-  if [ -n "$F_LICENSE" ]; then setenv Licensing__Token "$F_LICENSE"; else setenv Licensing__Token ""; fi
-  echo "    cleared the license."
+  # With --license, the old value stays until the license block stores the new one: a run that stops in
+  # between (a crash, or a --license for another address on a studio already set up) must not leave the key
+  # empty or holding a license the license block refused.
+  if [ -n "$F_LICENSE" ]; then echo "    replacing it with the --license value."
+  else setenv Licensing__Token ""; echo "    cleared the license."; fi
 fi
 
 # `read` with no `-e` has no line editor to intercept special keys, so a terminal that sends an escape
@@ -764,7 +765,8 @@ email_valid() { printf '%s' "$1" | grep -qE '^[^@[:space:]]+@[^@[:space:]]+\.[^@
 # The license's email is this install's admin login, so there is no admin-email prompt: the email claim of
 # the license (the address confirmed in the browser, or the one a --license token carries) is written to
 # Authentication__LocalAdminEmail and Authentication__SuperUsers below, so the license and the login can never
-# disagree. The one exception is a studio already set up for another admin: that run stops (see below).
+# disagree. Two exceptions (see below): a NEW license for another address on a studio already set up for
+# another admin is refused and the run stops, and a saved license that disagrees with the saved admin only warns.
 # The license server is a built-in default, not a shipped .env key — the studio defaults to the same host
 # on its side. Setting LICENSE_API_URL in .env still overrides it, for when DuploCloud says to point
 # somewhere else; nothing writes that key, so it stays yours once you add it.
@@ -775,12 +777,12 @@ LICENSE_API="$(getenv LICENSE_API_URL)"; [ -z "$LICENSE_API" ] && LICENSE_API="h
 for k in LICENSE_TRIAL_UUID LICENSE_RECOVERY_UUID LICENSE_REQUEST_EMAIL; do delenv "$k"; done
 OLD_ADMIN_EMAIL="$(getenv Authentication__LocalAdminEmail)"
 LIC="$(getenv Licensing__Token)"
-EMAIL=""
+# A license obtained on THIS run (--license, or the browser) is held in NEW_LIC and written only after the
+# admin-email check below, which may refuse it. A saved license is never refused: it is what the studio runs on.
+NEW_LIC=""
 if [ -n "$F_LICENSE" ]; then
   # Shape already checked in pre-flight (before --reset-license could blank the token it replaces).
-  setenv Licensing__Token "$F_LICENSE"; LIC="$F_LICENSE"
-  echo "==> License set from --license."
-  license_warn_expiry "$LIC"
+  NEW_LIC="$F_LICENSE"
 elif [ -n "$LIC" ]; then
   # Silent on the happy path: a license that is present and fine is not news. license_warn_expiry prints
   # only when something is actually wrong (unreadable, expiring, expired).
@@ -794,12 +796,11 @@ else
     printf '    It said: %.200s\n' "${DEVICE_LIC:-<empty>}" >&2
     echo "    Re-run ./run.sh (signing in again hands back the same license), or contact DuploCloud." >&2
     exit 1; }
-  setenv Licensing__Token "$DEVICE_LIC"; LIC="$DEVICE_LIC"
-  license_warn_expiry "$LIC"
+  NEW_LIC="$DEVICE_LIC"
 fi
 # The admin email is the license's email claim: that is what the studio enforces. A token we can't read keeps
 # whatever admin email .env already has (license_warn_expiry has already said the token needs replacing).
-EMAIL="$(jwt_claims "$LIC" | cut -f2 || true)"
+EMAIL="$(jwt_claims "${NEW_LIC:-$LIC}" | cut -f2 || true)"
 if [ -n "$DEVICE_EMAIL" ] && [ -n "$EMAIL" ] && [ "$DEVICE_EMAIL" != "$EMAIL" ]; then
   echo "    ⚠ DuploCloud said the sign-in was for $DEVICE_EMAIL, but the license is for $EMAIL — using $EMAIL." >&2
 fi
@@ -816,19 +817,30 @@ fi
 if [ -n "$OLD_ADMIN_EMAIL" ] && [ "$OLD_ADMIN_EMAIL" != "$EMAIL" ]; then
   if [ "$(printf '%s' "$OLD_ADMIN_EMAIL" | tr '[:upper:]' '[:lower:]')" = "$(printf '%s' "$EMAIL" | tr '[:upper:]' '[:lower:]')" ]; then
     EMAIL="$OLD_ADMIN_EMAIL"
+  elif [ -z "$NEW_LIC" ]; then
+    # The saved license and the saved admin disagree (an install from before the admin email came from the
+    # license). Warn, as before, and change nothing: switching the admin under a running studio breaks it.
+    echo "    ⚠ this license was issued to $EMAIL, not $OLD_ADMIN_EMAIL — the studio enforces the license's email claim." >&2
+    EMAIL="$OLD_ADMIN_EMAIL"
   elif [ "$RESET" != 1 ] && studio_initialised; then
-    # A different person's license on a studio set up for OLD. Switching the admin here would break the
+    # A new license for another address on a studio set up for OLD. Switching the admin here would break the
     # install: the studio's admin user, DUPLO_ADMIN_TOKEN and the workspace permissions all belong to OLD, so
-    # the login below would fail. Keep the license (it is valid) and the admin as they are, and stop.
-    echo "==> Your license is for $EMAIL, but this studio was set up for $OLD_ADMIN_EMAIL. Either:" >&2
-    echo "      ./run.sh --reset          recreate the studio's admin as $EMAIL (your license is kept;" >&2
-    echo "                                agents and data in the studio are wiped), or" >&2
+    # the login below would fail. Store nothing and stop; signing in again hands back the same license.
+    echo "==> Your license is for $EMAIL, but this studio was set up for $OLD_ADMIN_EMAIL. Nothing was changed." >&2
+    echo "    Either:" >&2
+    echo "      ./run.sh --reset          recreate the studio's admin as $EMAIL (you confirm it in the browser" >&2
+    echo "                                again; agents and data in the studio are wiped), or" >&2
     echo "      ./run.sh --reset-license  sign in again and confirm $OLD_ADMIN_EMAIL in the browser, to keep" >&2
     echo "                                this studio as it is." >&2
     exit 1
   else
     echo "==> Admin email is now $EMAIL (from your license; was $OLD_ADMIN_EMAIL)."
   fi
+fi
+if [ -n "$NEW_LIC" ]; then
+  setenv Licensing__Token "$NEW_LIC"; LIC="$NEW_LIC"
+  [ -n "$F_LICENSE" ] && echo "==> License set from --license."
+  license_warn_expiry "$LIC"
 fi
 # (END LICENSE BLOCK)
 

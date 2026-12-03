@@ -361,24 +361,40 @@ license JWT, skip the browser with `./run.sh --license <jwt>`.
 ### My license is for a different address than my studio
 
 ```
-==> Your license is for you@yourcompany.com, but this studio was set up for old@example.com. Either:
-      ./run.sh --reset          recreate the studio's admin as you@yourcompany.com (your license is kept;
-                                agents and data in the studio are wiped), or
+==> Your license is for you@yourcompany.com, but this studio was set up for old@example.com. Nothing was changed.
+    Either:
+      ./run.sh --reset          recreate the studio's admin as you@yourcompany.com (you confirm it in the browser
+                                again; agents and data in the studio are wiped), or
       ./run.sh --reset-license  sign in again and confirm old@example.com in the browser, to keep
                                 this studio as it is.
 ```
 
 The admin login is the license's email, because the studio enforces it. A studio that is already set up has
 its admin user, `DUPLO_ADMIN_TOKEN` and workspace permissions under the old address, so `run.sh` won't switch
-it silently: it keeps the new license (it is valid), leaves the admin email alone and stops. Pick one of the
-two commands. You get here by signing in with another address after `--reset-license` or a blanked
-`Licensing__Token`, or from an older install whose license was already for another address.
+it: it stores nothing (the new license is not saved, and the admin email is left alone) and stops. Pick one of
+the two commands; signing in again hands back the same license, so nothing is lost. You get here by signing in
+with another address after `--reset-license` or a blanked `Licensing__Token`, or by passing `--license <jwt>`
+for another address.
 
-Before the stack has been set up, or with `--reset`, the switch just happens, with one line:
+Before the stack has been set up, the switch just happens, with one line:
 
 ```
 ==> Admin email is now you@yourcompany.com (from your license; was old@example.com).
 ```
+
+After `--reset` there is no line: `--reset` has already blanked the old admin email, so the license's address
+simply becomes the admin login.
+
+### The license is for the wrong address
+
+```
+    ⚠ this license was issued to someone@elsewhere.com, not you@yourcompany.com — the studio enforces the license's email claim.
+```
+
+A warning, not a failure: the license saved in `.env` is for another address than the saved admin, which an
+install from before the admin email came from the license can have. `run.sh` changes nothing, but the studio
+will not authorize. Either `./run.sh --reset` (the studio's admin becomes the license's address; agents and
+data in the studio are wiped), or `./run.sh --reset-license` and sign in with the admin's address.
 
 ### `--email` is ignored
 

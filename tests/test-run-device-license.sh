@@ -189,14 +189,16 @@ if printf '%s' "$out" | grep -qx 'rc=0' && printf '%s' "$out" | grep -qx 'EMAIL=
    && grep -qF 'sign-in was for someone@else.com, but the license is for dev@example.com' "$ERRF"; then ok
 else bad "out=$out stderr=$(cat "$ERRF")"; fi
 
-# ── a studio already set up for another admin ─────────────────────────────────
+# ── a new license for another address on a studio already set up ──────────────
+OLDLIC="$(jwt_for old@example.com)"
 APPROVED="[[200,{\"status\":\"approved\",\"license\":\"$LICENSE\",\"expires_at\":null,\"email\":\"dev@example.com\"}]]"
 start_stub "$APPROVED"
-out="$(run_block "$(envfile 'Authentication__LocalAdminEmail=old@example.com
+out="$(run_block "$(envfile 'Licensing__Token=
+Authentication__LocalAdminEmail=old@example.com
 Authentication__SuperUsers=old@example.com
 DUPLO_ADMIN_TOKEN=tok')")"
-t "initialised studio + a license for another address → exit 1, license kept, admin unchanged, both ways out named"
-if printf '%s' "$out" | grep -qx 'rc=1' && grep -qxF "Licensing__Token=$LICENSE" "$WORK/.env" \
+t "initialised studio + browser license for another address → exit 1, token NOT saved, admin unchanged, both ways out named"
+if printf '%s' "$out" | grep -qx 'rc=1' && grep -qx 'Licensing__Token=' "$WORK/.env" \
    && grep -qx 'Authentication__LocalAdminEmail=old@example.com' "$WORK/.env" \
    && grep -qx 'Authentication__SuperUsers=old@example.com' "$WORK/.env" \
    && grep -qF 'Your license is for dev@example.com, but this studio was set up for old@example.com' "$ERRF" \
@@ -204,34 +206,52 @@ if printf '%s' "$out" | grep -qx 'rc=1' && grep -qxF "Licensing__Token=$LICENSE"
    && ! printf '%s' "$out" | grep -q 'Admin email is now'; then ok
 else bad "out=$out stderr=$(cat "$ERRF") env=$(cat "$WORK/.env")"; fi
 
-out="$(run_block "$(envfile "Licensing__Token=$LICENSE
+out="$(run_block "$(envfile "Licensing__Token=$OLDLIC
 Authentication__LocalAdminEmail=old@example.com
-DUPLO_ADMIN_TOKEN=tok")")"
-t "same with a saved license (claim already differed) → exit 1, admin unchanged"
-if printf '%s' "$out" | grep -qx 'rc=1' && grep -qx 'Authentication__LocalAdminEmail=old@example.com' "$WORK/.env"; then ok
-else bad "out=$out stderr=$(cat "$ERRF")"; fi
+DUPLO_ADMIN_TOKEN=tok")" F_LICENSE="$LICENSE")"
+t "initialised studio + --license for another address → exit 1, previous token untouched, admin unchanged"
+if printf '%s' "$out" | grep -qx 'rc=1' && grep -qxF "Licensing__Token=$OLDLIC" "$WORK/.env" \
+   && grep -qx 'Authentication__LocalAdminEmail=old@example.com' "$WORK/.env" \
+   && grep -qF 'Your license is for dev@example.com, but this studio was set up for old@example.com' "$ERRF"; then ok
+else bad "out=$out stderr=$(cat "$ERRF") env=$(cat "$WORK/.env")"; fi
 
+# A real --reset blanks the admin email and DUPLO_ADMIN_TOKEN (and the volumes) before the license block.
 out="$(run_block "$(envfile "Licensing__Token=$LICENSE
-Authentication__LocalAdminEmail=old@example.com
-DUPLO_ADMIN_TOKEN=tok")" RESET=1)"
-t "same with --reset → switched to the license's address, with the notice"
+Authentication__LocalAdminEmail=
+DUPLO_ADMIN_TOKEN=")" RESET=1)"
+t "after --reset → the admin is the license's address (no notice: the old admin was already blanked)"
 if printf '%s' "$out" | grep -qx 'rc=0' && printf '%s' "$out" | grep -qx 'EMAIL=dev@example.com' \
-   && printf '%s' "$out" | grep -qF 'Admin email is now dev@example.com (from your license; was old@example.com).'; then ok
+   && ! printf '%s' "$out" | grep -q 'Admin email is now'; then ok
 else bad "out=$out stderr=$(cat "$ERRF")"; fi
 
-# ── a saved license makes no call ─────────────────────────────────────────────
+start_stub "$APPROVED"
+out="$(run_block "$(envfile 'Authentication__LocalAdminEmail=someone.else@example.com')")"
+t "uninitialised studio + new license for another address → switched, token saved, with the notice"
+if printf '%s' "$out" | grep -qx 'rc=0' && printf '%s' "$out" | grep -qx 'EMAIL=dev@example.com' \
+   && grep -qxF "Licensing__Token=$LICENSE" "$WORK/.env" \
+   && printf '%s' "$out" | grep -qF '==> Admin email is now dev@example.com (from your license; was someone.else@example.com).'; then ok
+else bad "out=$out stderr=$(cat "$ERRF")"; fi
+
+# ── a saved license makes no call, and never switches the admin ───────────────
 start_stub '[[500,"should not be called"]]'
 out="$(run_block "$(envfile "Licensing__Token=$LICENSE
-Authentication__LocalAdminEmail=someone.else@example.com
+Authentication__LocalAdminEmail=old@example.com
+DUPLO_ADMIN_TOKEN=tok
 LICENSE_TRIAL_UUID=11111111-2222-3333-4444-555555555555")")"
-t "Licensing__Token already set (studio not set up yet) → no call, EMAIL from the token's email claim"
-if printf '%s' "$out" | grep -qx 'rc=0' && printf '%s' "$out" | grep -qx 'EMAIL=dev@example.com' && [ ! -s "$WORK/requests" ]; then ok
+t "saved license for another address than the saved admin → no call, warning only, continues with the saved admin"
+if printf '%s' "$out" | grep -qx 'rc=0' && printf '%s' "$out" | grep -qx 'EMAIL=old@example.com' && [ ! -s "$WORK/requests" ] \
+   && grep -qxF "Licensing__Token=$LICENSE" "$WORK/.env" \
+   && grep -qx 'Authentication__LocalAdminEmail=old@example.com' "$WORK/.env" \
+   && grep -qF 'this license was issued to dev@example.com, not old@example.com' "$ERRF" \
+   && ! printf '%s' "$out" | grep -q 'Admin email is now'; then ok
 else bad "out=$out requests=$(cat "$WORK/requests" 2>/dev/null) stderr=$(cat "$ERRF")"; fi
-t "uninitialised studio: a different saved admin email is replaced, and run.sh says so"
-if printf '%s' "$out" | grep -qF '==> Admin email is now dev@example.com (from your license; was someone.else@example.com).'; then ok
-else bad "out=$out"; fi
 t "an old saved LICENSE_TRIAL_UUID is removed on this path too"
 if ! grep -q '^LICENSE_TRIAL_UUID=' "$WORK/.env"; then ok; else bad "$(cat "$WORK/.env")"; fi
+
+out="$(run_block "$(envfile "Licensing__Token=$LICENSE")")"
+t "saved license, no saved admin → no call, EMAIL from the token's email claim"
+if printf '%s' "$out" | grep -qx 'rc=0' && printf '%s' "$out" | grep -qx 'EMAIL=dev@example.com' && [ ! -s "$WORK/requests" ]; then ok
+else bad "out=$out stderr=$(cat "$ERRF")"; fi
 
 out="$(run_block "$(envfile "Licensing__Token=$LICENSE
 Authentication__LocalAdminEmail=dev@example.com")")"
