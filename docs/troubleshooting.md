@@ -373,8 +373,16 @@ The admin login is the license's email, because the studio enforces it. A studio
 its admin user, `DUPLO_ADMIN_TOKEN` and workspace permissions under the old address, so `run.sh` won't switch
 it: it stores nothing (the new license is not saved, and the admin email is left alone) and stops. Pick one of
 the two commands; signing in again hands back the same license, so nothing is lost. You get here by signing in
-with another address after `--reset-license` or a blanked `Licensing__Token`, or by passing `--license <jwt>`
-for another address.
+with another address after `--reset-license` or a blanked `Licensing__Token`.
+
+Passing `--license <jwt>` for another address stops the same way, but names different ways out, because the
+studio's old license is still in `.env` (plain `--reset` would reuse it and bring the old admin back):
+
+```
+      ./run.sh --reset --license <jwt>  recreate the studio's admin as you@yourcompany.com with this license
+                                        (agents and data in the studio are wiped), or
+      ./run.sh (without --license)      keep this studio as it is; its admin stays old@example.com.
+```
 
 Before the stack has been set up, the switch just happens, with one line:
 

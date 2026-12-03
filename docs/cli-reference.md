@@ -152,8 +152,10 @@ harmless swap on a studio that is already set up: the studio's admin user, `DUPL
 workspace permissions all belong to the old address. So `run.sh` stores nothing (the new license is not
 saved, and the admin email is left alone) and stops, naming both ways out: `./run.sh --reset` to recreate the
 studio's admin as the new address (you confirm it in the browser again; agents and data in the studio are
-wiped), or `./run.sh --reset-license` again and confirm the old address. The same applies to a
-`--license <jwt>` for another address. Before the stack has been set up, a different address becomes the admin
+wiped), or `./run.sh --reset-license` again and confirm the old address. A `--license <jwt>` for another
+address is refused the same way, but its ways out differ, because the old token is still in `.env` and plain
+`--reset` would reuse it: `./run.sh --reset --license <jwt>` to recreate the studio's admin as that address, or
+`./run.sh` without `--license` to keep the studio as it is. Before the stack has been set up, a different address becomes the admin
 login with an `Admin email is now …` line; with `--reset` it simply becomes the admin login (`--reset` has
 already blanked the old one).
 

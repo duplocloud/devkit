@@ -676,7 +676,7 @@ if [ "$RESET_LICENSE" = 1 ]; then
   # With --license, the old value stays until the license block stores the new one: a run that stops in
   # between (a crash, or a --license for another address on a studio already set up) must not leave the key
   # empty or holding a license the license block refused.
-  if [ -n "$F_LICENSE" ]; then echo "    replacing it with the --license value."
+  if [ -n "$F_LICENSE" ]; then echo "    the --license value takes its place once the license step accepts it."
   else setenv Licensing__Token ""; echo "    cleared the license."; fi
 fi
 
@@ -828,10 +828,18 @@ if [ -n "$OLD_ADMIN_EMAIL" ] && [ "$OLD_ADMIN_EMAIL" != "$EMAIL" ]; then
     # the login below would fail. Store nothing and stop; signing in again hands back the same license.
     echo "==> Your license is for $EMAIL, but this studio was set up for $OLD_ADMIN_EMAIL. Nothing was changed." >&2
     echo "    Either:" >&2
-    echo "      ./run.sh --reset          recreate the studio's admin as $EMAIL (you confirm it in the browser" >&2
-    echo "                                again; agents and data in the studio are wiped), or" >&2
-    echo "      ./run.sh --reset-license  sign in again and confirm $OLD_ADMIN_EMAIL in the browser, to keep" >&2
-    echo "                                this studio as it is." >&2
+    if [ -n "$F_LICENSE" ]; then
+      # Plain --reset would keep the saved (old) token and bring the old admin straight back, wiping the
+      # studio for nothing. With --reset the old admin is blanked, so this --license is stored and becomes it.
+      echo "      ./run.sh --reset --license <jwt>  recreate the studio's admin as $EMAIL with this license" >&2
+      echo "                                        (agents and data in the studio are wiped), or" >&2
+      echo "      ./run.sh (without --license)      keep this studio as it is; its admin stays $OLD_ADMIN_EMAIL." >&2
+    else
+      echo "      ./run.sh --reset          recreate the studio's admin as $EMAIL (you confirm it in the browser" >&2
+      echo "                                again; agents and data in the studio are wiped), or" >&2
+      echo "      ./run.sh --reset-license  sign in again and confirm $OLD_ADMIN_EMAIL in the browser, to keep" >&2
+      echo "                                this studio as it is." >&2
+    fi
     exit 1
   else
     echo "==> Admin email is now $EMAIL (from your license; was $OLD_ADMIN_EMAIL)."

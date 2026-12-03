@@ -202,7 +202,8 @@ if printf '%s' "$out" | grep -qx 'rc=1' && grep -qx 'Licensing__Token=' "$WORK/.
    && grep -qx 'Authentication__LocalAdminEmail=old@example.com' "$WORK/.env" \
    && grep -qx 'Authentication__SuperUsers=old@example.com' "$WORK/.env" \
    && grep -qF 'Your license is for dev@example.com, but this studio was set up for old@example.com' "$ERRF" \
-   && grep -qF -- './run.sh --reset ' "$ERRF" && grep -qF -- './run.sh --reset-license' "$ERRF" \
+   && grep -qE -- '\./run\.sh --reset +recreate' "$ERRF" && grep -qF -- './run.sh --reset-license' "$ERRF" \
+   && ! grep -qF -- '--reset --license' "$ERRF" \
    && ! printf '%s' "$out" | grep -q 'Admin email is now'; then ok
 else bad "out=$out stderr=$(cat "$ERRF") env=$(cat "$WORK/.env")"; fi
 
@@ -212,7 +213,9 @@ DUPLO_ADMIN_TOKEN=tok")" F_LICENSE="$LICENSE")"
 t "initialised studio + --license for another address → exit 1, previous token untouched, admin unchanged"
 if printf '%s' "$out" | grep -qx 'rc=1' && grep -qxF "Licensing__Token=$OLDLIC" "$WORK/.env" \
    && grep -qx 'Authentication__LocalAdminEmail=old@example.com' "$WORK/.env" \
-   && grep -qF 'Your license is for dev@example.com, but this studio was set up for old@example.com' "$ERRF"; then ok
+   && grep -qF 'Your license is for dev@example.com, but this studio was set up for old@example.com' "$ERRF" \
+   && grep -qF -- './run.sh --reset --license <jwt>' "$ERRF" && ! grep -qE -- '\./run\.sh --reset +recreate' "$ERRF" \
+   && ! grep -qF -- './run.sh --reset-license' "$ERRF"; then ok
 else bad "out=$out stderr=$(cat "$ERRF") env=$(cat "$WORK/.env")"; fi
 
 # A real --reset blanks the admin email and DUPLO_ADMIN_TOKEN (and the volumes) before the license block.
@@ -222,6 +225,14 @@ DUPLO_ADMIN_TOKEN=")" RESET=1)"
 t "after --reset → the admin is the license's address (no notice: the old admin was already blanked)"
 if printf '%s' "$out" | grep -qx 'rc=0' && printf '%s' "$out" | grep -qx 'EMAIL=dev@example.com' \
    && ! printf '%s' "$out" | grep -q 'Admin email is now'; then ok
+else bad "out=$out stderr=$(cat "$ERRF")"; fi
+
+out="$(run_block "$(envfile "Licensing__Token=$OLDLIC
+Authentication__LocalAdminEmail=
+DUPLO_ADMIN_TOKEN=")" RESET=1 F_LICENSE="$LICENSE")"
+t "the named way out, --reset --license <jwt>, stores that license and makes its address the admin"
+if printf '%s' "$out" | grep -qx 'rc=0' && printf '%s' "$out" | grep -qx 'EMAIL=dev@example.com' \
+   && grep -qxF "Licensing__Token=$LICENSE" "$WORK/.env"; then ok
 else bad "out=$out stderr=$(cat "$ERRF")"; fi
 
 start_stub "$APPROVED"
