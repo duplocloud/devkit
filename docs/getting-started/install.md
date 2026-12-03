@@ -1,7 +1,7 @@
 # 1. Install and sign in
 
 **What you'll do:** Clone the dev kit, adopt it as your own repo, bring the platform up with
-`./run.sh`, verify your email, and sign in.
+`./run.sh`, confirm your email in the browser, and sign in.
 
 **What you need first:** [0. Prerequisites](prerequisites.md) — Docker with Compose v2, Python 3, LLM access, and an
 email address you can read right now.
@@ -88,45 +88,38 @@ pulls from the official dev-kit URL, whatever you re-point your remote to in the
    ./run.sh
    ```
 
-   The first prompt is your admin email. Use the address from
-   [0.4](prerequisites.md#04-an-email-address-you-can-read): it is both your portal login and the address
-   the verification link is sent to.
+   The first thing it does is get your license, in a browser.
+
+## 1.4 Confirm your email address in the browser
+
+Setup requires a **verified email address** — work or personal. `./run.sh` gets your license through a
+browser sign-in, and **the run blocks here until you finish it** — then it continues on its own.
+
+1. Watch for this. The run opens the page for you when it can; otherwise (over SSH, in a devcontainer, on
+   EC2) copy the URL into a browser on any machine:
 
    ```
-   ==> Setup (prompts appear only for values not already set)…
-   Admin email: <you@yourcompany.com>
-   ==> Verifying your email address <you@yourcompany.com>…
-   ```
-
-## 1.4 Verify your email address
-
-Setup requires a **verified email address** — work or personal. `./run.sh` emails you a verification link and
-**the run blocks here until you click it** — then it continues on its own.
-
-1. Watch for this, and go read your inbox:
-
-   ```
-   ==> Check your email: <you@yourcompany.com> has to be verified before this run can continue.
-       Click the verification link you were emailed — this run then continues on its own,
-       waiting up to 2 minute(s).
+   ==> To get your DuploCloud license, open:
+         https://console.duplocloud.com/device/?code=KXRD-7MPQ
+       and confirm the code KXRD-7MPQ
        waiting....
    ```
 
-2. Click the link. Leave the terminal alone — it is polling, and picks the result up by itself:
+2. On the page, check that the code matches the one in your terminal and enter the address from
+   [0.4](prerequisites.md#04-an-email-address-you-can-read). DuploCloud emails it a 6-digit code; enter that
+   too. Leave the terminal alone — it is polling, and picks the result up by itself:
 
    ```
-       waiting...... verified.
+       waiting...... confirmed.
    ```
 
-   `./run.sh` then carries on to the next prompt.
+   The address you confirmed is now your portal login, and `./run.sh` carries on to the next prompt.
 
-**If the wait times out, nothing is lost.** Your verification stays pending and completes the moment you
-click the link, however much later that is. Re-run `./run.sh` afterwards and it resumes the same
-request — no second email is sent.
+**If the code expires (after 15 minutes), nothing is lost.** The run offers a new one; answer `Y`.
 
 ## 1.5 The rest of the prompts
 
-With your address verified, `./run.sh` asks for everything else. It prompts **only** for values not
+With your address confirmed, `./run.sh` asks for everything else. It prompts **only** for values not
 already set, so a second run is silent.
 
 | Prompt | What to enter |

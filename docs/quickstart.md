@@ -41,10 +41,10 @@ docker --version && docker compose version
    ./run.sh
    ```
 
-   `./run.sh` prompts for `Admin email:` — use an address you can read right now. It then **blocks**: DuploCloud emails a
-   verification link, and the run waits (up to 2 minutes) for you to click it before continuing on its
-   own. If the wait times out nothing is lost — click the link, re-run `./run.sh`, and it resumes the same
-   request without sending a second email.
+   `./run.sh` first gets your license, and **blocks** while it does: it prints a URL and a short code (and
+   opens the page when it can). On that page confirm the code and enter an email address you can read right
+   now; DuploCloud emails you a 6-digit code to prove it, and once you enter it the run continues on its own.
+   That address is your admin login. The code lasts 15 minutes; if it expires, the run offers a new one.
 
    The remaining prompts: `Admin password:` and `Confirm Admin password:` (at least 12 characters;
    remembered by the database, not changeable by editing `.env` later) and `Select LLM provider:` → `Enter 1 or 2:` (`1` anthropic, `2` bedrock) and its key.

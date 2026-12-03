@@ -69,17 +69,23 @@ install-time requirements, including the podman-specific setup on Apple Silicon.
 
 ## Licensing
 
-The dev kit is licensed, and the studio will not serve without a license. `run.sh` handles this on first
-run: it requests a **trial license** for your admin email (the company is derived from the address's domain),
-DuploCloud emails that address a verification link, and the run waits up to 2 minutes for you to click it
-before picking the license up and writing it to `Licensing__Token`.
+The dev kit is licensed, and the studio will not serve without a license. `run.sh` gets one on first run
+through **device sign-in**, the way `gh auth login` works: it prints a URL and a short code (and opens the
+page in your browser when it can), you confirm that code and your email address on the page, prove the
+address with a 6-digit code DuploCloud emails you, and the run picks the license up on its own and writes it
+to `Licensing__Token`. A code lasts 15 minutes; when it expires, an interactive run offers a fresh one.
+
+The address you confirm in the browser is your **admin login**: `run.sh` writes it to
+`Authentication__LocalAdminEmail` and `Authentication__SuperUsers`, so there is no admin-email prompt and the
+license and the login can never disagree. With `--license <jwt>`, the admin email is the token's email.
+If `.env` already held a different admin email, the license's wins and `run.sh` says so. `--email` is still
+accepted but ignored.
 
 Use an address you can receive mail at — work or personal is fine, but the license server rejects
 privacy-relay and disposable domains — and note that it issues exactly
-**one license per email address**. There is no second trial for the same address, so `run.sh` is built to
-never need one: a license it already has is reused, an interrupted verification resumes, and an address the
-server already knows is **recovered** (the server emails a confirmation link that releases the same license
-to this dev kit) rather than re-requested.
+**one license per email address**. Signing in again with the same address (a re-clone, a `--reset-license`,
+a blanked `Licensing__Token`) hands back that same license rather than a second one. Nothing about the sign-in
+is saved to disk: an interrupted run simply starts a new one.
 
 The license server itself is not a `.env` key. `run.sh` and the studio each default to
 `https://console.duplocloud.com` on their own, so `.env.example` ships neither `LICENSE_API_URL` nor
@@ -88,10 +94,11 @@ else — nothing writes or adopts that key, so your value stays put.
 
 | Variable | Default in `.env.example` | Effect |
 | --- | --- | --- |
-| `Licensing__Token` | *(blank — `run.sh` fetches it)* | The license JWT, read by the studio as `Licensing:Token`. Blanking just this line is safe: the next run pulls the same license back down using the ids below. |
-| `LICENSE_TRIAL_UUID` | *(blank)* | The id of the trial request made for your address. `run.sh` polls it for the license and keeps it afterwards as the handle for re-fetching that same license. |
-| `LICENSE_RECOVERY_UUID` | *(blank)* | Set when your address already had a license and `run.sh` recovered it: the id of that recovery. A link you click after the script stops waiting still lands, because a later run resumes from this id. |
-| `LICENSE_REQUEST_EMAIL` | *(blank)* | The address the two ids above were requested for. Give `run.sh` a different admin email and it discards those ids rather than polling them — an id can only ever verify the one address, so this is how a mistyped email is recovered from. |
+| `Licensing__Token` | *(blank — `run.sh` fetches it)* | The license JWT, read by the studio as `Licensing:Token`. Blanking just this line is safe: the next run signs you in again and gets the same license back. |
+
+An `.env` from an older dev kit may also carry `LICENSE_TRIAL_UUID`, `LICENSE_RECOVERY_UUID` and
+`LICENSE_REQUEST_EMAIL`, handles from the old emailed-link flow. Nothing reads them any more, and the next run
+removes those lines.
 
 Both `run.sh --reset` and `./stop.sh --wipe` leave the license alone — it is not stack state. Only
 `--reset-license` clears it, and it prints the JWT to stderr first because the server will not re-issue it.
@@ -197,7 +204,7 @@ Managed by `./run.sh` — leave them blank in a fresh `.env` and let it prompt.
 
 | Variable | Effect |
 | --- | --- |
-| `Authentication__LocalAdminEmail` | Your UI login. Must also appear in `Authentication__SuperUsers` to get the Administrator role — `run.sh` sets both. |
+| `Authentication__LocalAdminEmail` | Your UI login: the email on your license, set by `run.sh` (not prompted). Must also appear in `Authentication__SuperUsers` to get the Administrator role — `run.sh` sets both. |
 | `Authentication__LocalAdminPassword` | Your UI password. |
 | `Authentication__SuperUsers` | Comma-separated superuser emails. |
 | `Authentication__FrontendBaseUrl` | Defaults to `http://localhost:$UI_PORT`. |
