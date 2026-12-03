@@ -31,9 +31,9 @@ On an EC2 host the provider prompt first probes whether the instance role can ac
 | Flag | Effect |
 | --- | --- |
 | `--reset` | Tear down the stack **and its volumes**, then blank the configured `.env` values and set up fresh. Your license is kept. Destructive — see the table below. |
-| `--reset-license` | Forget the license as well. Prints the JWT to stderr first, because DuploCloud will not issue a second one for your address (signing in again with the same address hands back the same license). Refused when the run cannot prompt (`-y`, or no tty) and no `--license` replaces it. |
+| `--reset-license` | Forget the license as well. Prints the JWT to stderr first, because DuploCloud will not issue a second one for your address (signing in again with the same address hands back the same license). Refused when the run cannot prompt (`-y`, or no tty) and no `--license` replaces it. On a studio that is already set up, sign in again with the **same** address: a license for another address is kept but the run stops, because the studio's admin is the old address (see below). |
 | `--license <jwt>` | Use a license JWT you already have. No licensing call is made. The token's email becomes the admin login. |
-| `--non-interactive`, `-y` | Never prompt. A missing required value is an error instead: `Missing <KEY> — pass its flag (non-interactive).` |
+| `--non-interactive`, `-y` | Never prompt. A missing required value is an error instead: `Missing <KEY> — pass its flag (non-interactive).` A first run with no license still needs the browser step: it prints the URL and code and waits up to the code's lifetime (about 15 minutes), then exits if nobody confirmed it. Pass `--license <jwt>` to skip it. |
 | `--email <addr>` | No longer needed, and ignored with a one-line notice: the admin email is the one you confirm in the browser step (or the email in a `--license` token). Still accepted so existing scripts keep working. |
 | `--password <pw>` | Admin password. On a fresh install (no password saved in `.env` yet) it must be at least 12 characters, the portal's password policy; an already-saved password is taken as-is (`--reset` discards it, so the minimum applies again). A short one is refused up front, before `--reset` tears anything down or a license is requested. |
 | `--model <1\|2\|3\|4\|5\|anthropic\|bedrock\|gateway\|bedrock-instance-role\|subscription>` | LLM provider. `1` is anthropic, `2` is bedrock, `3` is gateway, `4` is bedrock-instance-role, `5` is subscription. Option `4` is only offered at the prompt when the probe proves the role can invoke Bedrock, but `--model bedrock-instance-role` can be passed directly — it then probes and **fails** rather than falling back, since you asked for it explicitly. |
@@ -147,7 +147,12 @@ use it to switch providers cleanly. Blanking `AWS_REGION` is also what forces `b
 re-probe on the next run instead of reusing the region already in `.env`.
 
 `--reset-license` blanks `Licensing__Token` and nothing else. The next run signs you in again in the
-browser; the same address gets the same license back, and a different address gets its own license and
+browser, and the same address gets the same license back. Confirming a **different** address is not a
+harmless swap on a studio that is already set up: the studio's admin user, `DUPLO_ADMIN_TOKEN` and the
+workspace permissions all belong to the old address. So `run.sh` keeps the new license, leaves the admin email
+alone and stops, naming both ways out: `./run.sh --reset` to recreate the studio's admin as the new address
+(the license is kept; agents and data in the studio are wiped), or `./run.sh --reset-license` again and confirm
+the old address. Before the stack has been set up, or together with `--reset`, a different address simply
 becomes the admin login.
 
 Your `extensions/` directory is **never** touched by any of these — it is only ever on disk.

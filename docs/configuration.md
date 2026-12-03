@@ -78,8 +78,11 @@ to `Licensing__Token`. A code lasts 15 minutes; when it expires, an interactive 
 The address you confirm in the browser is your **admin login**: `run.sh` writes it to
 `Authentication__LocalAdminEmail` and `Authentication__SuperUsers`, so there is no admin-email prompt and the
 license and the login can never disagree. With `--license <jwt>`, the admin email is the token's email.
-If `.env` already held a different admin email, the license's wins and `run.sh` says so. `--email` is still
-accepted but ignored.
+If `.env` already held a different admin email, the license's wins and `run.sh` says so, except on a studio
+that is already set up for that other address: there the run keeps the license and stops, since switching
+the studio's admin needs `--reset` (see [troubleshooting](troubleshooting.md#my-license-is-for-a-different-address-than-my-studio)).
+`--email` is still accepted but ignored. A non-interactive (`-y`) first run with no license still waits for the
+browser step, up to the code's lifetime (about 15 minutes); pass `--license <jwt>` to skip it.
 
 Use an address you can receive mail at — work or personal is fine, but the license server rejects
 privacy-relay and disposable domains — and note that it issues exactly

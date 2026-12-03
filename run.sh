@@ -13,15 +13,17 @@
 #                                  normal restarts never touch them; use --reset to switch providers cleanly.
 #                                  Your license is left alone: it is not stack state, and DuploCloud issues
 #                                  exactly ONE per email address, so there is nothing to gain by discarding it.
-#   ./run.sh --reset-license       forget the license too (the JWT and the ids it can be re-fetched from).
-#                                  Prints the JWT first: DuploCloud will NOT issue a second one for this
-#                                  address. Restore it with --license <jwt>, or let a later run sign in again
-#                                  in the browser, which hands back the same license for the same address.
-#                                  Combine with --reset, or use alone to re-license (with --license, or by
-#                                  signing in with another address).
+#   ./run.sh --reset-license       forget the license too. Prints the JWT first: DuploCloud will NOT issue a
+#                                  second one for this address. Restore it with --license <jwt>, or let a later
+#                                  run sign in again in the browser, which hands back the same license for the
+#                                  same address. A license for ANOTHER address on a studio already set up is
+#                                  refused (the run keeps the license and stops): the studio's admin is the old
+#                                  address, so switching needs --reset too, which wipes the studio's data.
 #   ./run.sh --license <jwt>       use a license JWT you already have (no licensing call is made). Its email
 #                                  claim becomes the admin login.
 #   ./run.sh --license <jwt> --password 'pw' --model anthropic --anthropic-key sk-...   non-interactive.
+#                                  With -y and no license, a first run still needs the browser step: it prints
+#                                  the URL and code and waits up to the code's lifetime (about 15 minutes).
 #                                  (--email is still accepted but ignored: the admin email comes from the license.)
 #   ./run.sh --model bedrock --aws-access-key-id AKIA... --aws-secret-access-key ... [--aws-session-token ...] [--aws-region us-west-2]
 #   ./run.sh --model bedrock-instance-role [--aws-region us-east-1]   Bedrock via this EC2 instance's IAM role (no keys).
@@ -370,14 +372,6 @@ license_warn_expiry() {
     fi
   fi
 }
-# Warn (never fail) when the license's email claim isn't the admin email we're configuring: the studio
-# enforces the claim, so such a license silently won't authorize this install.
-license_email_warn() {
-  local le; le="$(jwt_claims "$1" | cut -f2 || true)"
-  if [ -n "$le" ] && [ "$le" != "$EMAIL" ]; then
-    echo "    ⚠ this license was issued to $le, not $EMAIL — the studio enforces the license's email claim." >&2
-  fi
-}
 # Device sign-in. The license comes from a browser, the way `gh auth login` works: run.sh asks the license
 # server for a short code, the person opens a page, confirms that code and their email address (proved with a
 # code emailed to them), and run.sh polls until the server hands the license over. Nothing is created for
@@ -422,9 +416,11 @@ except urllib.error.HTTPError as e:                    # must stay first — HTT
     raw=e.read().decode("utf-8","replace")
     try: d=json.loads(raw)
     except Exception: d=None
-    msg=(str(d.get("detail") or "") if isinstance(d,dict) else "") or raw.strip() or "no body"
     if e.code==429: out("ERR","DuploCloud is limiting sign-in requests from this address (HTTP 429) — wait a few minutes")
-    else: out("ERR","DuploCloud returned HTTP %s: %s"%(e.code,clean(msg)[:400]))
+    # A body that isn't a JSON object didn't come from the license server: a proxy, firewall or SSO page.
+    # Say that rather than printing a slice of its HTML.
+    elif not isinstance(d,dict): out("ERR","DuploCloud returned HTTP %s (not a DuploCloud reply — a proxy or firewall?)"%e.code)
+    else: out("ERR","DuploCloud returned HTTP %s: %s"%(e.code,clean(d.get("detail") or "no detail")[:400]))
 except (urllib.error.URLError,OSError) as e:           # DNS, refused, timeout, TLS — we never got a reply
     out("ERR","could not reach DuploCloud at %s (%s)"%(base,e))
 except Exception as e:                                 # we got a reply but couldn't parse it (proxy/SSO page)
@@ -459,14 +455,15 @@ except urllib.error.HTTPError as e:                    # must stay first — HTT
     raw=e.read().decode("utf-8","replace")
     try: d=json.loads(raw)
     except Exception: d=None
-    if not isinstance(d,dict): d={}
+    if e.code==429 or e.code>=500: out("ERR","DuploCloud returned HTTP %s"%e.code); raise SystemExit(0)
+    if not isinstance(d,dict):
+        out("FAIL","DuploCloud returned HTTP %s (not a DuploCloud reply — a proxy or firewall?)"%e.code); raise SystemExit(0)
     err=str(d.get("error") or ""); detail=clean(d.get("detail") or "")[:400]
-    if e.code==429 or e.code>=500: out("ERR","DuploCloud returned HTTP %s"%e.code)
-    elif err=="authorization_pending": out("PENDING","")
+    if   err=="authorization_pending": out("PENDING","")
     elif err=="slow_down":     out("SLOW","")
     elif err=="expired_token": out("EXPIRED",detail or "the code expired")
     elif err=="access_denied": out("DENIED",detail or "the sign-in was refused")
-    else: out("FAIL",detail or clean(raw)[:200] or "DuploCloud returned HTTP %s"%e.code)
+    else: out("FAIL",detail or "DuploCloud returned HTTP %s"%e.code)
 except (urllib.error.URLError,OSError) as e:           # DNS, refused, timeout, TLS — we never got a reply
     out("ERR","could not reach DuploCloud at %s (%s)"%(base,e))
 except Exception as e:                                 # we got a reply but couldn't parse it (proxy/SSO page)
@@ -548,6 +545,13 @@ license_device_sign_in() {
       exit 1
     fi
   done
+}
+# True when a studio has already been set up for the saved admin: its database holds that admin user, so the
+# admin email can't simply change under it. DUPLO_ADMIN_TOKEN is minted only after a successful login as that
+# admin; the MongoDB data volume covers a run that seeded the database and stopped before minting it.
+studio_initialised() {
+  [ -n "$(getenv DUPLO_ADMIN_TOKEN)" ] && return 0
+  [ -n "${RUNTIME:-}" ] && "$RUNTIME" volume inspect "$(compose_project)_mongo_data" >/dev/null 2>&1
 }
 # (END LICENSE HELPERS)
 
@@ -757,9 +761,10 @@ email_valid() { printf '%s' "$1" | grep -qE '^[^@[:space:]]+@[^@[:space:]]+\.[^@
 # The dev kit is licensed. The license is a JWT stored as Licensing__Token, which the studio container reads
 # through docker-compose's env_file (→ Licensing:Token). A run with no license gets one through device
 # sign-in (license_device_sign_in above): the person confirms a short code and their email in a browser.
-# The license's email is this install's admin login, so there is no admin-email prompt: the address
-# confirmed in the browser (or carried by a --license token) is written to Authentication__LocalAdminEmail
-# and Authentication__SuperUsers below, and the license and the login can never disagree.
+# The license's email is this install's admin login, so there is no admin-email prompt: the email claim of
+# the license (the address confirmed in the browser, or the one a --license token carries) is written to
+# Authentication__LocalAdminEmail and Authentication__SuperUsers below, so the license and the login can never
+# disagree. The one exception is a studio already set up for another admin: that run stops (see below).
 # The license server is a built-in default, not a shipped .env key — the studio defaults to the same host
 # on its side. Setting LICENSE_API_URL in .env still overrides it, for when DuploCloud says to point
 # somewhere else; nothing writes that key, so it stays yours once you add it.
@@ -790,13 +795,14 @@ else
     echo "    Re-run ./run.sh (signing in again hands back the same license), or contact DuploCloud." >&2
     exit 1; }
   setenv Licensing__Token "$DEVICE_LIC"; LIC="$DEVICE_LIC"
-  EMAIL="$DEVICE_EMAIL"
-  [ -n "$EMAIL" ] && license_email_warn "$LIC"
   license_warn_expiry "$LIC"
 fi
-# The admin email is the license's. A token we can't read keeps whatever admin email .env already has
-# (license_warn_expiry has already said the token needs replacing).
-[ -n "$EMAIL" ] || EMAIL="$(jwt_claims "$LIC" | cut -f2 || true)"
+# The admin email is the license's email claim: that is what the studio enforces. A token we can't read keeps
+# whatever admin email .env already has (license_warn_expiry has already said the token needs replacing).
+EMAIL="$(jwt_claims "$LIC" | cut -f2 || true)"
+if [ -n "$DEVICE_EMAIL" ] && [ -n "$EMAIL" ] && [ "$DEVICE_EMAIL" != "$EMAIL" ]; then
+  echo "    ⚠ DuploCloud said the sign-in was for $DEVICE_EMAIL, but the license is for $EMAIL — using $EMAIL." >&2
+fi
 [ -n "$EMAIL" ] || EMAIL="$OLD_ADMIN_EMAIL"
 if ! email_valid "$EMAIL"; then
   echo "  ✖ Couldn't read a usable email address from your license ('${EMAIL:-<empty>}'), and it is your admin login." >&2
@@ -804,11 +810,22 @@ if ! email_valid "$EMAIL"; then
   echo "    to sign in again in the browser." >&2
   exit 1
 fi
-# Addresses are compared ignoring case (the license server lower-cases them): an existing install whose admin
-# was typed Andy@Example.com keeps that spelling, so its login, already in the studio's database, still works.
+# Addresses are compared ignoring case. The console lower-cases every address, so a license's email claim is
+# always lower-case, while an admin email typed into an older dev kit may not be: an install whose admin is
+# Andy@Example.com keeps that spelling, because that is the login already in its studio's database.
 if [ -n "$OLD_ADMIN_EMAIL" ] && [ "$OLD_ADMIN_EMAIL" != "$EMAIL" ]; then
   if [ "$(printf '%s' "$OLD_ADMIN_EMAIL" | tr '[:upper:]' '[:lower:]')" = "$(printf '%s' "$EMAIL" | tr '[:upper:]' '[:lower:]')" ]; then
     EMAIL="$OLD_ADMIN_EMAIL"
+  elif [ "$RESET" != 1 ] && studio_initialised; then
+    # A different person's license on a studio set up for OLD. Switching the admin here would break the
+    # install: the studio's admin user, DUPLO_ADMIN_TOKEN and the workspace permissions all belong to OLD, so
+    # the login below would fail. Keep the license (it is valid) and the admin as they are, and stop.
+    echo "==> Your license is for $EMAIL, but this studio was set up for $OLD_ADMIN_EMAIL. Either:" >&2
+    echo "      ./run.sh --reset          recreate the studio's admin as $EMAIL (your license is kept;" >&2
+    echo "                                agents and data in the studio are wiped), or" >&2
+    echo "      ./run.sh --reset-license  sign in again and confirm $OLD_ADMIN_EMAIL in the browser, to keep" >&2
+    echo "                                this studio as it is." >&2
+    exit 1
   else
     echo "==> Admin email is now $EMAIL (from your license; was $OLD_ADMIN_EMAIL)."
   fi

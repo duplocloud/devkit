@@ -358,16 +358,27 @@ The run prints the reason the server gave and exits. A refusal on the page, or a
 requires another sign-in method, both end here. Re-run `./run.sh` to start again, or, if you already hold the
 license JWT, skip the browser with `./run.sh --license <jwt>`.
 
-### My admin email changed
+### My license is for a different address than my studio
+
+```
+==> Your license is for you@yourcompany.com, but this studio was set up for old@example.com. Either:
+      ./run.sh --reset          recreate the studio's admin as you@yourcompany.com (your license is kept;
+                                agents and data in the studio are wiped), or
+      ./run.sh --reset-license  sign in again and confirm old@example.com in the browser, to keep
+                                this studio as it is.
+```
+
+The admin login is the license's email, because the studio enforces it. A studio that is already set up has
+its admin user, `DUPLO_ADMIN_TOKEN` and workspace permissions under the old address, so `run.sh` won't switch
+it silently: it keeps the new license (it is valid), leaves the admin email alone and stops. Pick one of the
+two commands. You get here by signing in with another address after `--reset-license` or a blanked
+`Licensing__Token`, or from an older install whose license was already for another address.
+
+Before the stack has been set up, or with `--reset`, the switch just happens, with one line:
 
 ```
 ==> Admin email is now you@yourcompany.com (from your license; was old@example.com).
 ```
-
-The admin login always follows the license's email, so the studio's license check and your login can never
-disagree. You see this once, when `.env` held a different admin email than the license. Sign in with the new
-address and your existing password. If the studio was first set up with the old address and the new one is
-refused, `./run.sh --reset` re-creates the admin (it keeps your license).
 
 ### `--email` is ignored
 

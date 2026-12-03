@@ -95,7 +95,8 @@ run_block() { # envfile-contents [VAR=value …]
   env "$@" WORK="$WORK" HELPERS="$HELPERS" BLOCK="$BLOCK" FUNCS="$FUNCS" bash -c '
     set -euo pipefail
     cd "$WORK"; ENV=.env
-    NONINTERACTIVE="${NONINTERACTIVE:-0}"; F_LICENSE="${F_LICENSE:-}"; F_EMAIL="${F_EMAIL:-}"
+    NONINTERACTIVE="${NONINTERACTIVE:-0}"; F_LICENSE="${F_LICENSE:-}"; F_EMAIL="${F_EMAIL:-}"; RESET="${RESET:-0}"
+    RUNTIME=""   # no container runtime here: studio_initialised goes by DUPLO_ADMIN_TOKEN alone
     eval "$FUNCS"; eval "$HELPERS"; eval "$BLOCK"
     echo "EMAIL=$EMAIL"' </dev/null 2>"$ERRF"
   echo "rc=$?"
@@ -173,15 +174,60 @@ t "an approved response whose license isn't a JWT → not written, exit 1"
 if printf '%s' "$out" | grep -qx 'rc=1' && ! grep -q '^Licensing__Token=not-a-jwt' "$WORK/.env"; then ok
 else bad "out=$out stderr=$(cat "$ERRF")"; fi
 
+# ── a reply that isn't from DuploCloud ────────────────────────────────────────
+start_stub '[[403,"<html><body>Access denied by corporate proxy</body></html>"]]'
+out="$(run_block "$(envfile)")"
+t "a non-JSON 4xx → exit 1 with a proxy/firewall hint, not the HTML"
+if printf '%s' "$out" | grep -qx 'rc=1' && grep -qF 'DuploCloud returned HTTP 403 (not a DuploCloud reply — a proxy or firewall?)' "$ERRF" \
+   && ! grep -q 'corporate proxy' "$ERRF"; then ok; else bad "out=$out stderr=$(cat "$ERRF")"; fi
+
+# ── the admin email is the token's claim ──────────────────────────────────────
+start_stub "[[200,{\"status\":\"approved\",\"license\":\"$LICENSE\",\"expires_at\":null,\"email\":\"someone@else.com\"}]]"
+out="$(run_block "$(envfile)")"
+t "EMAIL comes from the license's claim; a different response email is warned about"
+if printf '%s' "$out" | grep -qx 'rc=0' && printf '%s' "$out" | grep -qx 'EMAIL=dev@example.com' \
+   && grep -qF 'sign-in was for someone@else.com, but the license is for dev@example.com' "$ERRF"; then ok
+else bad "out=$out stderr=$(cat "$ERRF")"; fi
+
+# ── a studio already set up for another admin ─────────────────────────────────
+APPROVED="[[200,{\"status\":\"approved\",\"license\":\"$LICENSE\",\"expires_at\":null,\"email\":\"dev@example.com\"}]]"
+start_stub "$APPROVED"
+out="$(run_block "$(envfile 'Authentication__LocalAdminEmail=old@example.com
+Authentication__SuperUsers=old@example.com
+DUPLO_ADMIN_TOKEN=tok')")"
+t "initialised studio + a license for another address → exit 1, license kept, admin unchanged, both ways out named"
+if printf '%s' "$out" | grep -qx 'rc=1' && grep -qxF "Licensing__Token=$LICENSE" "$WORK/.env" \
+   && grep -qx 'Authentication__LocalAdminEmail=old@example.com' "$WORK/.env" \
+   && grep -qx 'Authentication__SuperUsers=old@example.com' "$WORK/.env" \
+   && grep -qF 'Your license is for dev@example.com, but this studio was set up for old@example.com' "$ERRF" \
+   && grep -qF -- './run.sh --reset ' "$ERRF" && grep -qF -- './run.sh --reset-license' "$ERRF" \
+   && ! printf '%s' "$out" | grep -q 'Admin email is now'; then ok
+else bad "out=$out stderr=$(cat "$ERRF") env=$(cat "$WORK/.env")"; fi
+
+out="$(run_block "$(envfile "Licensing__Token=$LICENSE
+Authentication__LocalAdminEmail=old@example.com
+DUPLO_ADMIN_TOKEN=tok")")"
+t "same with a saved license (claim already differed) → exit 1, admin unchanged"
+if printf '%s' "$out" | grep -qx 'rc=1' && grep -qx 'Authentication__LocalAdminEmail=old@example.com' "$WORK/.env"; then ok
+else bad "out=$out stderr=$(cat "$ERRF")"; fi
+
+out="$(run_block "$(envfile "Licensing__Token=$LICENSE
+Authentication__LocalAdminEmail=old@example.com
+DUPLO_ADMIN_TOKEN=tok")" RESET=1)"
+t "same with --reset → switched to the license's address, with the notice"
+if printf '%s' "$out" | grep -qx 'rc=0' && printf '%s' "$out" | grep -qx 'EMAIL=dev@example.com' \
+   && printf '%s' "$out" | grep -qF 'Admin email is now dev@example.com (from your license; was old@example.com).'; then ok
+else bad "out=$out stderr=$(cat "$ERRF")"; fi
+
 # ── a saved license makes no call ─────────────────────────────────────────────
 start_stub '[[500,"should not be called"]]'
 out="$(run_block "$(envfile "Licensing__Token=$LICENSE
 Authentication__LocalAdminEmail=someone.else@example.com
 LICENSE_TRIAL_UUID=11111111-2222-3333-4444-555555555555")")"
-t "Licensing__Token already set → no call, EMAIL from the token's email claim"
+t "Licensing__Token already set (studio not set up yet) → no call, EMAIL from the token's email claim"
 if printf '%s' "$out" | grep -qx 'rc=0' && printf '%s' "$out" | grep -qx 'EMAIL=dev@example.com' && [ ! -s "$WORK/requests" ]; then ok
 else bad "out=$out requests=$(cat "$WORK/requests" 2>/dev/null) stderr=$(cat "$ERRF")"; fi
-t "a different saved admin email is replaced, and run.sh says so"
+t "uninitialised studio: a different saved admin email is replaced, and run.sh says so"
 if printf '%s' "$out" | grep -qF '==> Admin email is now dev@example.com (from your license; was someone.else@example.com).'; then ok
 else bad "out=$out"; fi
 t "an old saved LICENSE_TRIAL_UUID is removed on this path too"
@@ -210,7 +256,7 @@ else bad "out=$out stderr=$(cat "$ERRF")"; fi
 out="$(run_block "$(envfile "Licensing__Token=$LICENSE")" F_EMAIL=typed@example.com)"
 t "--email is ignored with a one-line notice"
 if printf '%s' "$out" | grep -qx 'rc=0' && printf '%s' "$out" | grep -qx 'EMAIL=dev@example.com' \
-   && grep -qF -- '--email is no longer needed: your admin email comes from the browser step.' "$ERRF" "$WORK/.env" <(printf '%s' "$out"); then ok
+   && grep -qF -- '--email is no longer needed: your admin email comes from the browser step.' "$ERRF"; then ok
 else bad "out=$out stderr=$(cat "$ERRF")"; fi
 
 t "run.sh no longer prompts for an admin email"
