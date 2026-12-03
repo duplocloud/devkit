@@ -1,0 +1,220 @@
+#!/usr/bin/env bash
+# Checks run.sh's license step, which gets the license through device sign-in: run.sh asks the license
+# server for a short code, the person confirms it (and their email) in a browser, and run.sh polls until
+# the server hands over the license. The email confirmed in the browser becomes the admin login.
+#
+# This extracts the license helpers and the license block straight from run.sh (not a copy) and runs them
+# in a fresh bash under `set -euo pipefail` against a stub license server on 127.0.0.1 (python3
+# http.server, a random free port) that answers from a scripted list. Nothing here starts the stack or
+# touches the real .env or the real license server.
+set -uo pipefail
+cd "$(dirname "$0")/.." || exit 1
+PASS=0; FAIL=0
+t()   { printf '  %s … ' "$1"; }
+ok()  { echo "ok"; PASS=$((PASS+1)); }
+bad() { echo "FAIL: $1"; FAIL=$((FAIL+1)); }
+
+if ! python3 -c 'print(1)' >/dev/null 2>&1; then echo "SKIP: no working python3 on PATH"; exit 0; fi
+
+echo "run.sh device-sign-in license:"
+
+t "run.sh is syntactically valid"
+if bash -n run.sh; then ok; else bad "bash -n run.sh failed"; fi
+
+HELPERS="$(awk '/^# ── license helpers/,/^# \(END LICENSE HELPERS\)$/' run.sh)"
+BLOCK="$(awk '/^# ── license \(BEGIN LICENSE BLOCK\)/,/^# \(END LICENSE BLOCK\)$/' run.sh)"
+# One function verbatim: a one-liner is its own line, otherwise everything up to the closing "}" line.
+fn() { awk -v f="$1() {" 'index($0,f)==1{on=1; print; if ($0 ~ /}$/) exit; next} on{print; if ($0=="}") exit}' run.sh; }
+FUNCS="$(for f in getenv setenv delenv strip_term_noise prompt email_valid; do fn "$f"; done)"
+t "license helpers, license block and .env helpers are found in run.sh"
+if printf '%s' "$HELPERS" | grep -q 'END LICENSE HELPERS' && printf '%s' "$BLOCK" | grep -q 'END LICENSE BLOCK' \
+   && printf '%s' "$FUNCS" | grep -q '^delenv() {'; then ok
+else bad "missing: helpers=$(printf '%s' "$HELPERS" | wc -l) block=$(printf '%s' "$BLOCK" | wc -l) delenv?"; echo; echo "$PASS passed, $FAIL failed"; exit 1; fi
+
+t "the old trial / recovery / poll code is gone"
+if ! grep -qE 'license_request|license_recover|license_poll|/api/licenses/trial' run.sh; then ok; else bad "old licensing code still in run.sh"; fi
+
+WORK="$(mktemp -d)"
+SPID=""
+cleanup() { [ -n "$SPID" ] && kill "$SPID" 2>/dev/null; rm -rf "$WORK"; }
+trap cleanup EXIT
+
+# A license-shaped JWT for $1 (unsigned: run.sh only reads the payload; the studio verifies the signature).
+jwt_for() {
+  E="$1" python3 -c '
+import base64,json,os,time
+b=lambda d: base64.urlsafe_b64encode(json.dumps(d).encode()).decode().rstrip("=")
+print(b({"alg":"RS256","typ":"JWT"})+"."+b({"email":os.environ["E"],"exp":int(time.time())+30*86400,"iss":"duplocloud-console"})+".c2ln")'
+}
+LICENSE="$(jwt_for dev@example.com)"
+DEVCODE="dc_SECRET_poll_token_0123456789abcdefghijk"
+
+# The stub license server. $1 = JSON list of [status, body] answers to /api/device/token/, served in order
+# (the last one repeats). Every request is logged to $WORK/requests as "<epoch-float> <path> <body>".
+cat > "$WORK/stub.py" <<'PY'
+import json,sys,time
+from http.server import BaseHTTPRequestHandler,HTTPServer
+work=sys.argv[1]; answers=json.load(open(work+"/answers.json")); devcode=sys.argv[2]
+class H(BaseHTTPRequestHandler):
+    n=0
+    def log_message(self,*a): pass
+    def do_POST(self):
+        body=self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
+        with open(work+"/requests","a") as f: f.write("%.3f %s %s %s\n"%(time.time(),self.path,self.headers.get("User-Agent"),body))
+        if self.path=="/api/device/code/":
+            st,d=201,{"device_code":devcode,"user_code":"KXRD-7MPQ",
+                      "verification_uri":"http://127.0.0.1/device/",
+                      "verification_uri_complete":"http://127.0.0.1/device/?code=KXRD-7MPQ",
+                      "expires_in":900,"interval":1}
+        elif self.path=="/api/device/token/":
+            st,d=answers[min(H.n,len(answers)-1)]; H.n+=1
+        else: st,d=404,{"detail":"not found"}
+        raw=(d if isinstance(d,str) else json.dumps(d)).encode()
+        self.send_response(st); self.send_header("Content-Type","application/json")
+        self.send_header("Content-Length",str(len(raw))); self.end_headers(); self.wfile.write(raw)
+s=HTTPServer(("127.0.0.1",0),H)
+open(work+"/port","w").write(str(s.server_address[1]))
+s.serve_forever()
+PY
+
+start_stub() { # answers-json
+  [ -n "$SPID" ] && { kill "$SPID" 2>/dev/null; wait "$SPID" 2>/dev/null; }
+  rm -f "$WORK/port" "$WORK/requests"; printf '%s' "$1" > "$WORK/answers.json"
+  python3 "$WORK/stub.py" "$WORK" "$DEVCODE" & SPID=$!
+  for _ in $(seq 1 50); do [ -s "$WORK/port" ] && break; sleep 0.1; done
+  PORT="$(cat "$WORK/port")"
+}
+
+# Runs the real helpers + license block in a fresh bash under set -euo pipefail, stdin not a terminal.
+# $1 = initial .env contents; extra VAR=value pairs go in the environment (F_LICENSE, F_EMAIL, LICENSE_WAIT_SECS).
+# Prints the block's stdout then "EMAIL=<value>" (only if it completed) and "rc=<status>"; stderr in $ERRF.
+ERRF="$WORK/stderr"
+run_block() { # envfile-contents [VAR=value …]
+  local envc="$1"; shift
+  printf '%s\n' "$envc" > "$WORK/.env"
+  env "$@" WORK="$WORK" HELPERS="$HELPERS" BLOCK="$BLOCK" FUNCS="$FUNCS" bash -c '
+    set -euo pipefail
+    cd "$WORK"; ENV=.env
+    NONINTERACTIVE="${NONINTERACTIVE:-0}"; F_LICENSE="${F_LICENSE:-}"; F_EMAIL="${F_EMAIL:-}"
+    eval "$FUNCS"; eval "$HELPERS"; eval "$BLOCK"
+    echo "EMAIL=$EMAIL"' </dev/null 2>"$ERRF"
+  echo "rc=$?"
+}
+envfile() { printf 'LICENSE_API_URL=http://127.0.0.1:%s\n%s' "$PORT" "${1-}"; }
+token_polls() { grep -c ' /api/device/token/ ' "$WORK/requests" 2>/dev/null || echo 0; }
+
+# ── happy path ────────────────────────────────────────────────────────────────
+start_stub "[[400,{\"error\":\"authorization_pending\",\"detail\":\"waiting\"}],[400,{\"error\":\"authorization_pending\",\"detail\":\"waiting\"}],[200,{\"status\":\"approved\",\"license\":\"$LICENSE\",\"expires_at\":\"2027-01-01T00:00:00Z\",\"email\":\"dev@example.com\"}]]"
+out="$(run_block "$(envfile 'LICENSE_TRIAL_UUID=11111111-2222-3333-4444-555555555555
+LICENSE_RECOVERY_UUID=
+LICENSE_REQUEST_EMAIL=old@example.com
+Licensing__Token=')")"
+t "pending, pending, approved → Licensing__Token written, EMAIL from the response"
+if printf '%s' "$out" | grep -qx 'rc=0' && grep -qxF "Licensing__Token=$LICENSE" "$WORK/.env" \
+   && printf '%s' "$out" | grep -qx 'EMAIL=dev@example.com'; then ok; else bad "out=$out stderr=$(cat "$ERRF")"; fi
+t "polled three times, with the dev kit's User-Agent"
+if [ "$(token_polls)" = 3 ] && grep -q ' /api/device/code/ duplo-ai-extension-devkit run.sh ' "$WORK/requests"; then ok
+else bad "requests=$(cat "$WORK/requests")"; fi
+t "prints the page to open and the code to confirm"
+if printf '%s' "$out" | grep -qF '==> To get your DuploCloud license, open:' \
+   && printf '%s' "$out" | grep -qF "      http://127.0.0.1/device/?code=KXRD-7MPQ" \
+   && printf '%s' "$out" | grep -qF '    and confirm the code KXRD-7MPQ'; then ok; else bad "out=$out"; fi
+t "LICENSE_TRIAL_UUID, LICENSE_RECOVERY_UUID and LICENSE_REQUEST_EMAIL lines are removed from .env"
+if ! grep -qE '^(LICENSE_TRIAL_UUID|LICENSE_RECOVERY_UUID|LICENSE_REQUEST_EMAIL)=' "$WORK/.env"; then ok; else bad "$(cat "$WORK/.env")"; fi
+t "the device code never reaches .env, stdout or stderr"
+if ! grep -qF "$DEVCODE" "$WORK/.env" "$ERRF" && ! printf '%s' "$out" | grep -qF "$DEVCODE"; then ok; else bad "device code leaked"; fi
+
+# ── slow_down ─────────────────────────────────────────────────────────────────
+start_stub "[[400,{\"error\":\"authorization_pending\",\"detail\":\"\"}],[400,{\"error\":\"slow_down\",\"detail\":\"\"}],[200,{\"status\":\"approved\",\"license\":\"$LICENSE\",\"expires_at\":null,\"email\":\"dev@example.com\"}]]"
+out="$(run_block "$(envfile)")"
+t "slow_down → the next poll waits at least interval + 5 seconds"
+gap="$(grep ' /api/device/token/ ' "$WORK/requests" | awk 'NR==2{a=$1} NR==3{b=$1} END{printf "%d", (b-a)}')"
+if printf '%s' "$out" | grep -qx 'rc=0' && [ "${gap:-0}" -ge 6 ]; then ok; else bad "gap=$gap out=$out stderr=$(cat "$ERRF")"; fi
+
+# ── access_denied ─────────────────────────────────────────────────────────────
+start_stub '[[400,{"error":"access_denied","detail":"The request was denied in the browser."}]]'
+out="$(run_block "$(envfile)")"
+t "access_denied → prints the server's detail and exits 1, nothing written"
+if printf '%s' "$out" | grep -qx 'rc=1' && grep -qF 'The request was denied in the browser.' "$ERRF" \
+   && ! grep -q '^Licensing__Token=.' "$WORK/.env"; then ok; else bad "out=$out stderr=$(cat "$ERRF")"; fi
+
+# ── other 4xx ─────────────────────────────────────────────────────────────────
+start_stub '[[400,{"error":"invalid_grant","detail":"That device code is not valid."}]]'
+out="$(run_block "$(envfile)")"
+t "another 4xx (invalid_grant) → prints the detail and exits 1"
+if printf '%s' "$out" | grep -qx 'rc=1' && grep -qF 'That device code is not valid.' "$ERRF"; then ok
+else bad "out=$out stderr=$(cat "$ERRF")"; fi
+
+# ── expired_token, non-interactive ────────────────────────────────────────────
+start_stub '[[400,{"error":"expired_token","detail":"The code expired."}]]'
+out="$(run_block "$(envfile)")"
+t "expired_token with no terminal → exits 1 with \"run ./run.sh again\""
+if printf '%s' "$out" | grep -qx 'rc=1' && grep -qF 'run ./run.sh again' "$ERRF"; then ok
+else bad "out=$out stderr=$(cat "$ERRF")"; fi
+
+# ── 5xx and 429 are transient ─────────────────────────────────────────────────
+start_stub "[[500,\"<html>Bad gateway</html>\"],[429,{\"detail\":\"Request was throttled.\"}],[200,{\"status\":\"approved\",\"license\":\"$LICENSE\",\"expires_at\":null,\"email\":\"dev@example.com\"}]]"
+out="$(run_block "$(envfile)")"
+t "a 500 and a 429 are ridden out; the license still arrives"
+if printf '%s' "$out" | grep -qx 'rc=0' && grep -qxF "Licensing__Token=$LICENSE" "$WORK/.env"; then ok
+else bad "out=$out stderr=$(cat "$ERRF")"; fi
+
+# ── deadline ──────────────────────────────────────────────────────────────────
+start_stub '[[400,{"error":"authorization_pending","detail":""}]]'
+out="$(run_block "$(envfile)" LICENSE_WAIT_SECS=2)"
+t "LICENSE_WAIT_SECS caps the wait; timing out exits 1 with \"run ./run.sh again\""
+if printf '%s' "$out" | grep -qx 'rc=1' && grep -qF 'run ./run.sh again' "$ERRF"; then ok
+else bad "out=$out stderr=$(cat "$ERRF")"; fi
+
+# ── a bad license from the server ─────────────────────────────────────────────
+start_stub '[[200,{"status":"approved","license":"not-a-jwt","expires_at":null,"email":"dev@example.com"}]]'
+out="$(run_block "$(envfile)")"
+t "an approved response whose license isn't a JWT → not written, exit 1"
+if printf '%s' "$out" | grep -qx 'rc=1' && ! grep -q '^Licensing__Token=not-a-jwt' "$WORK/.env"; then ok
+else bad "out=$out stderr=$(cat "$ERRF")"; fi
+
+# ── a saved license makes no call ─────────────────────────────────────────────
+start_stub '[[500,"should not be called"]]'
+out="$(run_block "$(envfile "Licensing__Token=$LICENSE
+Authentication__LocalAdminEmail=someone.else@example.com
+LICENSE_TRIAL_UUID=11111111-2222-3333-4444-555555555555")")"
+t "Licensing__Token already set → no call, EMAIL from the token's email claim"
+if printf '%s' "$out" | grep -qx 'rc=0' && printf '%s' "$out" | grep -qx 'EMAIL=dev@example.com' && [ ! -s "$WORK/requests" ]; then ok
+else bad "out=$out requests=$(cat "$WORK/requests" 2>/dev/null) stderr=$(cat "$ERRF")"; fi
+t "a different saved admin email is replaced, and run.sh says so"
+if printf '%s' "$out" | grep -qF '==> Admin email is now dev@example.com (from your license; was someone.else@example.com).'; then ok
+else bad "out=$out"; fi
+t "an old saved LICENSE_TRIAL_UUID is removed on this path too"
+if ! grep -q '^LICENSE_TRIAL_UUID=' "$WORK/.env"; then ok; else bad "$(cat "$WORK/.env")"; fi
+
+out="$(run_block "$(envfile "Licensing__Token=$LICENSE
+Authentication__LocalAdminEmail=dev@example.com")")"
+t "the same saved admin email → no notice"
+if printf '%s' "$out" | grep -qx 'rc=0' && ! printf '%s' "$out" | grep -q 'Admin email is now'; then ok; else bad "out=$out"; fi
+
+out="$(run_block "$(envfile "Licensing__Token=$LICENSE
+Authentication__LocalAdminEmail=Dev@Example.com")")"
+t "a saved admin email differing only in case keeps its spelling (its login already exists), no notice"
+if printf '%s' "$out" | grep -qx 'rc=0' && printf '%s' "$out" | grep -qx 'EMAIL=Dev@Example.com' \
+   && ! printf '%s' "$out" | grep -q 'Admin email is now'; then ok; else bad "out=$out"; fi
+
+# ── --license ─────────────────────────────────────────────────────────────────
+OTHER="$(jwt_for other@example.com)"
+out="$(run_block "$(envfile "Licensing__Token=$LICENSE")" F_LICENSE="$OTHER")"
+t "--license <jwt> → stored, no call, EMAIL from its email claim"
+if printf '%s' "$out" | grep -qx 'rc=0' && printf '%s' "$out" | grep -qx 'EMAIL=other@example.com' \
+   && grep -qxF "Licensing__Token=$OTHER" "$WORK/.env" && [ ! -s "$WORK/requests" ]; then ok
+else bad "out=$out stderr=$(cat "$ERRF")"; fi
+
+# ── --email ───────────────────────────────────────────────────────────────────
+out="$(run_block "$(envfile "Licensing__Token=$LICENSE")" F_EMAIL=typed@example.com)"
+t "--email is ignored with a one-line notice"
+if printf '%s' "$out" | grep -qx 'rc=0' && printf '%s' "$out" | grep -qx 'EMAIL=dev@example.com' \
+   && grep -qF -- '--email is no longer needed: your admin email comes from the browser step.' "$ERRF" "$WORK/.env" <(printf '%s' "$out"); then ok
+else bad "out=$out stderr=$(cat "$ERRF")"; fi
+
+t "run.sh no longer prompts for an admin email"
+if ! grep -q "'Admin email'" run.sh; then ok; else bad "an 'Admin email' prompt is still in run.sh"; fi
+
+echo; echo "$PASS passed, $FAIL failed"
+[ "$FAIL" = 0 ]
