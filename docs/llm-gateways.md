@@ -61,30 +61,13 @@ Already running on another provider? Switch in place, without `--reset` or a DB 
 ```
 
 ## Caveats
-
-- **Context window.** The Claude CLI doesn't know the context window of a model id it doesn't recognise,
-  and without one, long sessions fail with a 400 instead of compacting. So when you pick the gateway,
-  `run.sh` declares one: `CLAUDE_CODE_MAX_CONTEXT_TOKENS=262144`, and compaction at
-  `CLAUDE_CODE_AUTO_COMPACT_WINDOW=200000`. If your model's real window is smaller, lower both with
-  `--gateway-max-context-tokens` and `--gateway-compact-window`. Keep the compact window below the max.
-- **Snowflake Cortex** rejects Claude Code's experimental beta headers with `400 invalid beta flag`.
-  Pass `--gateway-disable-betas 1`. OpenRouter, Bifrost and LiteLLM strip those headers themselves and
-  don't need it.
-- **`localhost` vs `host.docker.internal`.** The agent runs in a container, where `localhost` is the
-  container itself. For a gateway running on your machine, use `http://host.docker.internal:<port>`.
-  `run.sh` warns if you type `localhost`.
-- **Reasoning models count reasoning tokens against `max_tokens`.** At a low limit, a reasoning model can
-  use the whole budget thinking and return no text, with `stop_reason` `max_tokens`. If a small test
-  request through the gateway comes back empty, retry with a larger `max_tokens` before treating it as a
-  failure.
-- **Ticket titles don't go through the gateway.** Title generation uses Bedrock, so on a gateway-only
-  stack a ticket may get no generated title, and the logs may show an error such as
-  `unrecognized_model` for the gateway's model name. The answer in the ticket is what to check. If the
-  answer arrived, the gateway path works.
 - **One model in the picker.** For a gateway, only the model you supplied is registered
   (`CLAUDE_EXTRA_MODELS` stays blank), because each gateway names models its own way.
 - **Knowledge Base uploads still need Bedrock.** Document ingestion uses Bedrock's embedding model,
   whatever LLM the agent runs on. See the [FAQ](faq.md).
+- **`localhost` vs `host.docker.internal`.** The agent runs in a container, where `localhost` is the
+  container itself. For a gateway running on your machine, use `http://host.docker.internal:<port>`.
+  `run.sh` warns if you type `localhost`.
 
 ## Which gateway
 
