@@ -35,9 +35,6 @@ you point the agent at it. If the gateway can't reach the model, the agent can't
 
 ## Gemini example
 
-> **TODO (DUPLOAI-5308):** fill in after the end-to-end run on a DevKit stack. Record the gateway used,
-> its real base URL, and the Gemini model id **exactly as that gateway listed it**.
-
 The shape of the command:
 
 ```bash
