@@ -51,6 +51,13 @@ gateway_set_default() { # envkey flagval default
   setenv "$1" "$v"
 }
 
+# One line printed under run.sh's interactive provider menu (both variants). Nothing in the menu says
+# option 3 is how you reach a non-Claude model, or that you need a gateway already running, so point at
+# the page that explains both. stderr, like the menu itself; never printed on a --model / .env run.
+gateway_menu_note() {
+  printf '  Want Gemini, GPT or an open-weight model instead of Claude? Pick 3 (LLM gateway) — see docs/llm-gateways.md\n' >&2
+}
+
 provider_gateway_configure() {
   local url token model
   if [ "$NONINTERACTIVE" != 1 ] && [ -z "$F_GATEWAY_URL" ] && [ -z "$(getenv ANTHROPIC_BASE_URL)" ]; then
