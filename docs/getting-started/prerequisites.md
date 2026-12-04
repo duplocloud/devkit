@@ -127,11 +127,13 @@ keys are needed.
 | --- | --- | --- |
 | **Anthropic** (simplest) | An API key, `sk-ant-…` | `ANTHROPIC_API_KEY` |
 | **AWS Bedrock** | `AWS_ACCESS_KEY_ID` + `AWS_SECRET_ACCESS_KEY` (+ `AWS_SESSION_TOKEN` if they are temporary), and a region with Claude enabled | `AWS_*` |
-| **LLM gateway** (OpenRouter, Bifrost, LiteLLM, Snowflake Cortex, …) | The gateway's base URL, its API key / token if it needs one, and the model name as the gateway lists it | `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_MODEL` |
+| **LLM gateway** (OpenRouter, Bifrost, LiteLLM, Snowflake Cortex, …) — the way to reach **non-Claude models** such as Gemini or GPT; see [LLM gateways](../llm-gateways.md) | A gateway **already running** (`./run.sh` doesn't deploy one), its base URL, its API key / token if it needs one, and the model name as the gateway lists it | `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_MODEL` |
+| **Claude Code subscription** (local dev only) | A long-lived token from `claude setup-token` | `CLAUDE_CODE_OAUTH_TOKEN` |
 
-Those three are the choices in `./run.sh`'s menu. Azure AI Foundry also works, but is configured by hand in
-`.env` rather than offered by the prompt. Precedence when more than one is set is
-`ANTHROPIC_API_KEY` → gateway → Azure → Bedrock — see
+Those four are the choices in `./run.sh`'s menu (plus Bedrock via the EC2 instance role when it is
+available). Azure AI Foundry also works, but is configured by hand in `.env` rather than offered by the
+prompt. Precedence when more than one is set is
+`ANTHROPIC_API_KEY` → gateway → Azure → `CLAUDE_CODE_OAUTH_TOKEN` → Bedrock — see
 [configuration.md](../configuration.md#llm-provider).
 
 ## 0.4 An email address you can read
