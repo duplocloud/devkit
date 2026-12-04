@@ -97,6 +97,8 @@ On an EC2 host the provider prompt first probes whether the instance role can ac
     installs the version the installer offers, and waits for the installer to finish (up to
     `EXT_INSTALL_TIMEOUT`, default 300 seconds, per agent). An id the catalog doesn't list, or offers no
     version of, is skipped. Never fatal — an agent that did not install does not stop the platform coming up.
+    The same list is written to `.env` as `Extensions__DefaultIds` before the stack starts, so the portal's Get
+    Started page does not count these as agents you installed.
 
 Steps 10–17 are each idempotent and skipped when already satisfied. So is step 4: a license already in
 `.env` is used as-is. A run interrupted mid-sign-in saves nothing, and the next run starts a new one.
