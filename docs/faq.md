@@ -45,15 +45,14 @@ address you can receive mail at**, because the stack is licensed. On an EC2 inst
 
 ### Do I need a license key, and where does it come from?
 
-Yes, and `./run.sh` gets it for you. On first run it requests a trial license for the admin email you enter
-and writes the JWT into `.env` as `Licensing__Token`; the studio reads it from there. You have to click a
-verification link emailed to that address, so use one you can read right now — work or personal is fine, but
-privacy-relay and disposable domains are rejected — and expect
-one interactive moment on a first install.
+Yes, and `./run.sh` gets it for you. On first run it prints a URL and a short code; you confirm the code and
+your email address in a browser (proving the address with a code DuploCloud emails you), and the run writes
+the license JWT into `.env` as `Licensing__Token`; the studio reads it from there. Use an address you can read
+right now — work or personal is fine, but privacy-relay and disposable domains are rejected — and expect one
+interactive moment on a first install. The address you confirm becomes your admin login.
 
-The server issues **one license per address** and never a second, so `run.sh` is built never to need one: it
-reuses what it has, resumes an interrupted verification, and recovers a license an address already holds by
-emailing you a confirmation link. Full behavior in
+The server issues **one license per address** and never a second: a license `run.sh` already has is reused,
+and signing in again with the same address hands back the same license. Full behavior in
 [configuration.md § Licensing](configuration.md#licensing); symptoms and fixes in
 [troubleshooting.md § Licensing](troubleshooting.md#licensing).
 
@@ -74,7 +73,7 @@ Yes. Set `DUPLO_TARGET=remote` with `DUPLO_HOST` and `DUPLO_TOKEN` (an Administr
 ### What are the prerequisites?
 
 Docker with Compose v2, `python3`, an LLM key, and an email address you can receive mail at (the license
-verification link goes there). That is the whole list — building an agent needs nothing extra on your
+sign-in emails you a code there). That is the whole list — building an agent needs nothing extra on your
 machine, because the build runs in a container. See [Prerequisites](getting-started/prerequisites.md).
 
 ### Do I need .NET and Node installed to build an agent?

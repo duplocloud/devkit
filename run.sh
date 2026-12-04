@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Interactive, idempotent setup + start for the DuploCloud Agent Dev Kit.
 #
-#   ./run.sh                       first run prompts for email and requests a trial license. You are emailed
-#                                  a verification link: click it and the license is issued and picked up
-#                                  automatically (this run waits up to 2 minutes for it). Then it prompts
+#   ./run.sh                       first run gets your license through device sign-in: it prints a URL and a
+#                                  short code (and opens the page when it can). Confirm the code and your email
+#                                  in the browser and the license is picked up automatically; the email you
+#                                  confirm becomes your admin login. Then it prompts
 #                                  for password/LLM provider and starts everything; later runs are
 #                                  silent (no prompts). They also adopt any changed framework defaults
 #                                  (image tags/platform) from .env.example, keeping your overrides.
@@ -12,18 +13,18 @@
 #                                  normal restarts never touch them; use --reset to switch providers cleanly.
 #                                  Your license is left alone: it is not stack state, and DuploCloud issues
 #                                  exactly ONE per email address, so there is nothing to gain by discarding it.
-#   ./run.sh --reset-license       forget the license too (the JWT and the ids it can be re-fetched from).
-#                                  Prints the JWT first: DuploCloud will NOT issue a second one for this
-#                                  address. Restore it with --license <jwt>, or let a later run recover it —
-#                                  it asks the server to email you a link that releases the same license.
-#                                  Combine with --reset, or use alone to re-license (with --license, or a
-#                                  new --email).
-#   ./run.sh --license <jwt>       use a license JWT you already have (no licensing call is made).
-#   ./run.sh --email <addr>        set/correct the admin email. While a license request is still unverified
-#                                  this also replaces it: the saved request id can only verify the address it
-#                                  was made for, so a new address drops it and requests again. That is how you
-#                                  get out of a mistyped email whose verification link you never received.
-#   ./run.sh --email a@b.com --password 'pw' --model anthropic --anthropic-key sk-...   non-interactive.
+#   ./run.sh --reset-license       forget the license too. Prints the JWT first: DuploCloud will NOT issue a
+#                                  second one for this address. Restore it with --license <jwt>, or let a later
+#                                  run sign in again in the browser, which hands back the same license for the
+#                                  same address. A license for ANOTHER address on a studio already set up is
+#                                  refused (nothing is stored and the run stops): the studio's admin is the old
+#                                  address, so switching needs --reset too, which wipes the studio's data.
+#   ./run.sh --license <jwt>       use a license JWT you already have (no licensing call is made). Its email
+#                                  claim becomes the admin login.
+#   ./run.sh --license <jwt> --password 'pw' --model anthropic --anthropic-key sk-...   non-interactive.
+#                                  With -y and no license, a first run still needs the browser step: it prints
+#                                  the URL and code and waits up to the code's lifetime (about 15 minutes).
+#                                  (--email is still accepted but ignored: the admin email comes from the license.)
 #   ./run.sh --model bedrock --aws-access-key-id AKIA... --aws-secret-access-key ... [--aws-session-token ...] [--aws-region us-west-2]
 #   ./run.sh --model bedrock-instance-role [--aws-region us-east-1]   Bedrock via this EC2 instance's IAM role (no keys).
 #   ./run.sh --model subscription --subscription-token sk-ant-oat01-...   run on your own Claude Code
@@ -44,7 +45,7 @@
 # On an EC2 host the provider prompt first probes whether the instance role can actually invoke Bedrock
 # (scripts/detect-bedrock.sh) and, if so, offers that as a third, keyless option.
 #
-# On completion it has: obtained a trial license for your admin email (Licensing__Token in .env),
+# On completion it has: obtained a license, whose email is your admin login (Licensing__Token in .env),
 # pulled+started the stack, minted a permanent admin API token into .env
 # (DUPLO_ADMIN_TOKEN), created an 'agent-dev' workspace (EXTENSION_DEV_WORKSPACE_ID), and installed the
 # default agents from the registry (DEVKIT_EXTENSIONS). All values persist in .env.
@@ -292,6 +293,17 @@ if not found: out.append(f"{k}={v}")
 open(p,"w").write("\n".join(out)+"\n")
 PY
 }
+# Remove a key's line(s) from .env entirely — for keys nothing reads any more. setenv KEY "" would leave
+# KEY= behind. A no-op (no rewrite) when the key isn't there.
+delenv() {
+  python3 - "$ENV" "$1" <<'PY'
+import sys
+p,k=sys.argv[1],sys.argv[2]
+lines=open(p).read().splitlines()
+out=[ln for ln in lines if not ln.startswith(k+"=")]
+if out!=lines: open(p,"w").write("\n".join(out)+("\n" if out else ""))
+PY
+}
 getfrom() { grep -E "^$2=" "$1" 2>/dev/null | head -1 | cut -d= -f2- || true; }
 
 # ── license helpers ──────────────────────────────────────────────────────────
@@ -360,296 +372,188 @@ license_warn_expiry() {
     fi
   fi
 }
-# POST the trial request. Always exits 0; prints exactly one tab-separated line:
-#   OK<TAB><jwt><TAB><expires_at>   issued outright (the server has email verification turned off)
-#   PENDING<TAB><uuid>              accepted, pending email verification — poll <uuid> with license_poll
-#   ISSUED<TAB><message><TAB><recover-path>  one trial per email — already used. <recover-path> is set when
-#                                   the server says that trial is recoverable; recover it rather than asking
-#                                   the user for a JWT they may never have been sent.
-#   EMAIL<TAB><message>             email rejected (privacy-relay or disposable domain, malformed, …)
+# Device sign-in. The license comes from a browser, the way `gh auth login` works: run.sh asks the license
+# server for a short code, the person opens a page, confirms that code and their email address (proved with a
+# code emailed to them), and run.sh polls until the server hands the license over. Nothing is created for
+# anyone until the browser step is done, and the address confirmed there becomes this install's admin login.
+#
+# The poll token (device_code) is a bearer secret for exactly one license delivery. It lives only in this
+# process: it is never written to .env or a log, and never printed. An interrupted run simply starts a new
+# sign-in, and an address that already has a license gets the same license back.
+#
+# POST the start request. Always exits 0; prints exactly one tab-separated line:
+#   OK<TAB><device_code><TAB><user_code><TAB><url-to-open><TAB><expires_in><TAB><interval>
 #   ERR<TAB><message>               anything else, including transport failure
-license_request() { # email api-url
-  E="$1" U="$2" python3 - <<'PY'
+license_device_start() { # api-url
+  U="$1" python3 - <<'PY'
 import json,os,re,urllib.error,urllib.request
-email=os.environ["E"]; base=os.environ["U"].rstrip("/")
-company=email.split("@")[-1]                      # the license server only needs *a* company; the domain is it
-# Collapse ALL whitespace in every field: a stray \r from an HTML error page can erase the start of the
-# line on a terminal, and a newline would break the one-line contract. JWTs contain no whitespace, so
-# this is lossless for the token. Length-capping is applied to messages only (below) — never here, or a
-# real ~800-character license would be silently truncated into garbage.
-def out(*f): print("\t".join(" ".join(str(x).split()) for x in f))
-# A hand-edited LICENSE_API_URL with no scheme makes Request() raise ValueError. Catch it here rather
-# than in the tails below, where it would be misreported as an unparseable response.
+base=os.environ["U"].rstrip("/")
+# One line per answer: collapse whitespace and drop control characters, so a stray \r or an escape sequence
+# from an HTML error page can neither break the line nor rewrite the terminal.
+def clean(x): return re.sub(r"[\x00-\x1f\x7f]","", " ".join(str(x).split()))
+def out(*f): print("\t".join(clean(x) for x in f))
+def num(v,default,lo,hi):
+    try: v=int(v)
+    except Exception: return default
+    return min(max(v,lo),hi)
 if not base.lower().startswith(("http://","https://")):
     out("ERR","could not reach %s (LICENSE_API_URL has no http:// or https:// scheme)"%base)
     raise SystemExit(0)
-UUID_RE=r'^[0-9a-fA-F-]{36}\Z'
 try:
-    req=urllib.request.Request(base+"/api/licenses/trial/",
-        data=json.dumps({"email":email,"company":company}).encode(),
-        headers={"Content-Type":"application/json",
+    req=urllib.request.Request(base+"/api/device/code/",data=b"{}",
+        headers={"Content-Type":"application/json","Accept":"application/json",
                  "User-Agent":"duplo-ai-extension-devkit run.sh"},method="POST")
-    with urllib.request.urlopen(req,timeout=20) as r:
-        status=r.status; loc=r.headers.get("Location") or ""; d=json.loads(r.read() or b"{}")
+    with urllib.request.urlopen(req,timeout=20) as r: d=json.loads(r.read() or b"{}")
+    if not isinstance(d,dict): d={}
+    dc=str(d.get("device_code") or ""); uc=str(d.get("user_code") or "")
+    url=str(d.get("verification_uri_complete") or d.get("verification_uri") or "")
+    if (re.match(r"^[A-Za-z0-9_-]{16,256}\Z",dc) and re.match(r"^[A-Za-z0-9-]{4,20}\Z",uc)
+            and url.lower().startswith(("http://","https://"))):
+        out("OK",dc,uc,url,num(d.get("expires_in"),900,10,3600),num(d.get("interval"),5,1,60))
+    else:
+        out("ERR","DuploCloud at %s answered without a usable sign-in code"%base)
+except urllib.error.HTTPError as e:                    # must stay first — HTTPError subclasses URLError
+    raw=e.read().decode("utf-8","replace")
+    try: d=json.loads(raw)
+    except Exception: d=None
+    if e.code==429: out("ERR","DuploCloud is limiting sign-in requests from this address (HTTP 429) — wait a few minutes")
+    # A body that isn't a JSON object didn't come from the license server: a proxy, firewall or SSO page.
+    # Say that rather than printing a slice of its HTML.
+    elif not isinstance(d,dict): out("ERR","DuploCloud returned HTTP %s (not a DuploCloud reply — a proxy or firewall?)"%e.code)
+    else: out("ERR","DuploCloud returned HTTP %s: %s"%(e.code,clean(d.get("detail") or "no detail")[:400]))
+except (urllib.error.URLError,OSError) as e:           # DNS, refused, timeout, TLS — we never got a reply
+    out("ERR","could not reach DuploCloud at %s (%s)"%(base,e))
+except Exception as e:                                 # we got a reply but couldn't parse it (proxy/SSO page)
+    out("ERR","DuploCloud at %s returned a response we couldn't read (%s)"%(base,e))
+PY
+}
+# POST one poll. The device code goes in the body (never the URL) and reaches python3 through the
+# environment, not argv. Always exits 0; prints exactly one tab-separated line:
+#   APPROVED<TAB><jwt><TAB><email>  the browser step is done — this is the only time the license is handed over
+#   PENDING<TAB>                    not confirmed yet
+#   SLOW<TAB>                       polled too fast: wait 5 seconds longer from now on
+#   EXPIRED<TAB><detail>            the code expired (or its license was already collected) — start again
+#   DENIED<TAB><detail>             refused in the browser, or by the account's sign-in policy
+#   FAIL<TAB><detail>               any other 4xx: nothing waiting will fix it
+#   ERR<TAB><message>               transient (network, 5xx, 429, unreadable reply) — keep polling
+license_device_poll() { # device-code api-url
+  DC="$1" U="$2" python3 - <<'PY'
+import json,os,re,urllib.error,urllib.request
+dc=os.environ["DC"]; base=os.environ["U"].rstrip("/")
+def clean(x): return re.sub(r"[\x00-\x1f\x7f]","", " ".join(str(x).split()))
+def out(*f): print("\t".join(clean(x) for x in f))
+try:
+    req=urllib.request.Request(base+"/api/device/token/",data=json.dumps({"device_code":dc}).encode(),
+        headers={"Content-Type":"application/json","Accept":"application/json",
+                 "User-Agent":"duplo-ai-extension-devkit run.sh"},method="POST")
+    with urllib.request.urlopen(req,timeout=20) as r: d=json.loads(r.read() or b"{}")
     if not isinstance(d,dict): d={}
     tok=d.get("license")
-    if tok:
-        out("OK",tok,d.get("expires_at") or "")
-    else:
-        # No license in the body means the server has email verification on and the trial is pending.
-        # It hands us a uuid to poll — in the body, or as the Location header of the created resource.
-        u=str(d.get("uuid") or "").strip() or loc.rstrip("/").rsplit("/",1)[-1].strip()
-        if re.match(UUID_RE,u): out("PENDING",u)
-        else: out("ERR","DuploCloud returned HTTP %s with no license and no request id to poll"%status)
+    if str(d.get("status") or "").lower()=="approved" and tok: out("APPROVED",tok,d.get("email") or "")
+    else: out("FAIL","DuploCloud reported the sign-in done but returned no license")
 except urllib.error.HTTPError as e:                    # must stay first — HTTPError subclasses URLError
     raw=e.read().decode("utf-8","replace")
     try: d=json.loads(raw)
     except Exception: d=None
-    msgs=[]
-    if isinstance(d,dict):
-        for k,v in d.items():
-            if k in ("uuid","recoverable","recover_url"): continue   # machine fields, not prose
-            if isinstance(v,list): msgs.extend(str(x) for x in v)
-            else: msgs.append(str(v))
-    msg=(" ".join(msgs) or raw.strip() or "HTTP %s"%e.code)[:400]   # cap: a 3 KB HTML page is not a message
-    low=msg.lower()
-    # Match "already issued" loosely. A rewording that fell through to EMAIL would prompt for a
-    # DIFFERENT address and burn a second trial — and trials are never re-issued.
-    if e.code==400 and "already" in low and ("issued" in low or "trial" in low):
-        # The server marks the duplicates it can recover and names the endpoint to POST to. Accept only a
-        # same-origin absolute path: we send an email address to whatever this says, so a full URL — or a
-        # protocol-relative //host/path — is refused, not followed.
-        rec=""
-        if isinstance(d,dict) and d.get("recoverable") is True:
-            p=str(d.get("recover_url") or "").strip()
-            if p.startswith("/") and not p.startswith("//"): rec=p
-        out("ISSUED",msg,rec)
-    elif e.code==400 and isinstance(d,dict) and "email" in d: out("EMAIL",msg)
-    else: out("ERR","DuploCloud returned HTTP %s: %s"%(e.code,msg))
+    if e.code==429 or e.code>=500: out("ERR","DuploCloud returned HTTP %s"%e.code); raise SystemExit(0)
+    if not isinstance(d,dict):
+        out("FAIL","DuploCloud returned HTTP %s (not a DuploCloud reply — a proxy or firewall?)"%e.code); raise SystemExit(0)
+    err=str(d.get("error") or ""); detail=clean(d.get("detail") or "")[:400]
+    if   err=="authorization_pending": out("PENDING","")
+    elif err=="slow_down":     out("SLOW","")
+    elif err=="expired_token": out("EXPIRED",detail or "the code expired")
+    elif err=="access_denied": out("DENIED",detail or "the sign-in was refused")
+    else: out("FAIL",detail or "DuploCloud returned HTTP %s"%e.code)
 except (urllib.error.URLError,OSError) as e:           # DNS, refused, timeout, TLS — we never got a reply
     out("ERR","could not reach DuploCloud at %s (%s)"%(base,e))
 except Exception as e:                                 # we got a reply but couldn't parse it (proxy/SSO page)
     out("ERR","DuploCloud at %s returned a response we couldn't read (%s)"%(base,e))
 PY
 }
-# POST the recovery request: ask the server to email the licensee a link that releases their existing
-# license to this dev kit. Always exits 0; prints exactly one tab-separated line:
-#   OK<TAB><recovery-uuid>   accepted — poll it with license_poll … recovery
-#   NONE<TAB><message>       the server has nothing recoverable for this address
-#   ERR<TAB><message>        anything else, including transport failure
-# The server reuses a live pending recovery rather than creating a second one, so calling this twice for the
-# same address does not send two emails — which is what lets a timed-out run simply be re-run.
-license_recover() { # email api-url recover-path
-  E="$1" U="$2" P="$3" python3 - <<'PY'
-import json,os,re,urllib.error,urllib.request
-email=os.environ["E"]; base=os.environ["U"].rstrip("/"); path=os.environ["P"]
-def out(*f): print("\t".join(" ".join(str(x).split()) for x in f))
-if not base.lower().startswith(("http://","https://")):
-    out("ERR","could not reach %s (LICENSE_API_URL has no http:// or https:// scheme)"%base)
-    raise SystemExit(0)
-# Belt and braces — license_request already refused anything else, and this is where the address is sent.
-if not path.startswith("/") or path.startswith("//"):
-    out("ERR","DuploCloud named a recovery endpoint we won't post to: %.60s"%path)
-    raise SystemExit(0)
-try:
-    req=urllib.request.Request(base+path,data=json.dumps({"email":email}).encode(),
-        headers={"Content-Type":"application/json",
-                 "User-Agent":"duplo-ai-extension-devkit run.sh"},method="POST")
-    with urllib.request.urlopen(req,timeout=20) as r:
-        status=r.status; loc=r.headers.get("Location") or ""; d=json.loads(r.read() or b"{}")
-    if not isinstance(d,dict): d={}
-    u=str(d.get("recovery_uuid") or "").strip() or loc.rstrip("/").rsplit("/",1)[-1].strip()
-    if re.match(r'^[0-9a-fA-F-]{36}\Z',u): out("OK",u)
-    else: out("ERR","DuploCloud returned HTTP %s with no recovery id to poll"%status)
-except urllib.error.HTTPError as e:                    # must stay first — HTTPError subclasses URLError
-    raw=e.read().decode("utf-8","replace")
-    try: d=json.loads(raw)
-    except Exception: d=None
-    msg=(str(d.get("detail") or "") if isinstance(d,dict) else "") or raw.strip() or "HTTP %s"%e.code
-    msg=" ".join(msg.split())[:400]                    # cap: an HTML error page is not a message
-    if   e.code==404: out("NONE",msg)
-    elif e.code==429: out("ERR","rate-limited by DuploCloud (HTTP 429)")
-    else: out("ERR","DuploCloud returned HTTP %s: %s"%(e.code,msg))
-except (urllib.error.URLError,OSError) as e:           # DNS, refused, timeout, TLS — we never got a reply
-    out("ERR","could not reach DuploCloud at %s (%s)"%(base,e))
-except Exception as e:                                 # we got a reply but couldn't parse it (proxy/SSO page)
-    out("ERR","DuploCloud at %s returned a response we couldn't read (%s)"%(base,e))
-PY
+# Open $1 in a browser when there is a person at a terminal with a display to see it. Best effort and silent:
+# the URL is printed either way, so a box with no browser (SSH, a devcontainer, EC2) just copies it.
+open_browser() { # url
+  [ -t 0 ] && [ -t 1 ] || return 0
+  local os; os="$(uname -s 2>/dev/null || true)"
+  local wsl=0; grep -qi microsoft /proc/version 2>/dev/null && wsl=1
+  [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ] || [ "$os" = Darwin ] || [ "$wsl" = 1 ] || return 0
+  local c
+  # `open` only on macOS: on Linux the same name is usually openvt.
+  for c in "${BROWSER:-}" "$([ "$os" = Darwin ] && echo open)" "$([ "$wsl" = 1 ] && echo wslview)" xdg-open; do
+    [ -n "$c" ] && command -v "$c" >/dev/null 2>&1 || continue
+    ( "$c" "$1" >/dev/null 2>&1 & ) 2>/dev/null
+    return 0
+  done
+  return 0
 }
-# GET the state of one pending trial, or of one pending recovery — two endpoints with the same shape and
-# two different words for "done", normalized here onto one set of outcomes so the caller needn't care.
-# Always exits 0; prints exactly one tab-separated line:
-#   ACTIVE<TAB><jwt><TAB><expires_at>   verified (trial) or approved (recovery) — the license is in hand
-#   PENDING<TAB>                        still waiting on the emailed link
-#   REVOKED<TAB><message>               terminal: this trial was revoked
-#   EXPIRED<TAB><message>               recovery only: the confirmation link lapsed unclicked
-#   GONE<TAB><message>                  this server doesn't know that id (404)
-#   ERR<TAB><message>                   transient/unknown — the caller keeps polling until its deadline
-license_poll() { # uuid api-url [trial|recovery]
-  ID="$1" U="$2" KIND="${3:-trial}" python3 - <<'PY'
-import json,os,re,urllib.error,urllib.request
-uid=os.environ["ID"]; base=os.environ["U"].rstrip("/"); kind=os.environ.get("KIND","trial")
-def out(*f): print("\t".join(" ".join(str(x).split()) for x in f))
-# The id goes straight into a URL path, and it can come from a hand-edited .env — accept only the shape
-# the license server documents (^[0-9a-f-]{36}$) rather than URL-encoding whatever we were handed.
-if not re.match(r'^[0-9a-fA-F-]{36}\Z',uid):
-    out("GONE","'%.60s' is not a license request id"%uid); raise SystemExit(0)
-if not base.lower().startswith(("http://","https://")):
-    out("ERR","could not reach %s (LICENSE_API_URL has no http:// or https:// scheme)"%base)
-    raise SystemExit(0)
-try:
-    sub="trial/recover/" if kind=="recovery" else "trial/"
-    req=urllib.request.Request(base+"/api/licenses/"+sub+uid+"/",
-        headers={"Accept":"application/json","User-Agent":"duplo-ai-extension-devkit run.sh"})
-    with urllib.request.urlopen(req,timeout=20) as r:
-        status=r.status; d=json.loads(r.read() or b"{}")
-    if not isinstance(d,dict): d={}
-    st=str(d.get("status") or "").strip().lower(); tok=d.get("license")
-    if kind=="recovery":
-        # A recovery is approved by the licensee clicking the emailed link; approval releases the SAME
-        # stored token, so this lands on ACTIVE exactly like a verified trial does.
-        if   st=="approved" and tok: out("ACTIVE",tok,d.get("expires_at") or "")
-        elif st=="approved":         out("ERR","DuploCloud reports the recovery approved but returned no license")
-        elif st=="expired":          out("EXPIRED","the confirmation link expired before it was clicked")
-        else:                        out("PENDING","")
-    elif st=="active" and tok: out("ACTIVE",tok,d.get("expires_at") or "")
-    elif st=="active":         out("ERR","DuploCloud reports the request active but returned no license")
-    elif st=="revoked":        out("REVOKED","DuploCloud reports this license as revoked")
-    # pending, blank, or a status this script predates: keep waiting. Guessing "terminal" for an
-    # unrecognized value would abandon a license that is about to be issued.
-    else:                      out("PENDING","")
-except urllib.error.HTTPError as e:                    # must stay first — HTTPError subclasses URLError
-    body=e.read().decode("utf-8","replace").strip()[:200]
-    if e.code==404: out("GONE","DuploCloud has no %s with id %s"%("recovery" if kind=="recovery" else "request",uid))
-    elif e.code==429: out("ERR","rate-limited by DuploCloud (HTTP 429)")
-    else: out("ERR","DuploCloud returned HTTP %s: %s"%(e.code,body or "no body"))
-except (urllib.error.URLError,OSError) as e:           # DNS, refused, timeout, TLS — we never got a reply
-    out("ERR","could not reach DuploCloud at %s (%s)"%(base,e))
-except Exception as e:                                 # we got a reply but couldn't parse it (proxy/SSO page)
-    out("ERR","DuploCloud at %s returned a response we couldn't read (%s)"%(base,e))
-PY
-}
-# How long to wait for the verification click, and how often to ask. Overridable only to exercise the
-# timeout path against a mock — there is deliberately no flag for either. The license server throttles this
-# endpoint at 120/min per IP, so keep the interval well clear of that.
-LICENSE_WAIT_SECS="${LICENSE_WAIT_SECS:-120}"
-LICENSE_POLL_SECS="${LICENSE_POLL_SECS:-4}"
-if [ "$LICENSE_WAIT_SECS" -ge 60 ]; then LICENSE_WAIT_HUMAN="$((LICENSE_WAIT_SECS / 60)) minute(s)"
-else LICENSE_WAIT_HUMAN="$LICENSE_WAIT_SECS seconds"; fi
-# Warn (never fail) when the license's email claim isn't the admin email we're configuring: the studio
-# enforces the claim, so such a license silently won't authorize this install.
-license_email_warn() {
-  local le; le="$(jwt_claims "$1" | cut -f2 || true)"
-  if [ -n "$le" ] && [ "$le" != "$EMAIL" ]; then
-    echo "    ⚠ this license was issued to $le, not $EMAIL — the studio enforces the license's email claim." >&2
-  fi
-}
-# Fetch the license behind one id — a trial request, or a recovery of a license this address already has —
-# waiting for the emailed link to be clicked if it hasn't been yet. On success stores the JWT and sets LIC.
-# Returns: 0 stored · 1 timed out · 2 terminal (revoked) · 3 unknown id · 4 the recovery link expired.
-#
-# The same id is polled in two very different situations: a request made seconds ago (nobody has clicked
-# anything yet) and a license issued weeks ago that we're simply re-reading. Only the first needs "go check
-# your email", and telling the second one to click a link it already clicked is how this read as broken. So
-# the guidance is printed lazily — on the first PENDING, when it becomes true — and callers say nothing about
-# verification up front. LICENSE_WAIT_SAW_PENDING records which situation it turned out to be, so the
-# timeout message can be honest about whether we were waiting on you or on the server.
-LICENSE_WAIT_SAW_PENDING=0
-license_wait() { # uuid [trial|recovery]
-  local id="$1" kind="${2:-trial}" deadline now resp rkind msg last="" waited=0 told=0
-  LICENSE_WAIT_SAW_PENDING=0
-  deadline=$(( $(date +%s) + LICENSE_WAIT_SECS ))
-  while :; do
-    resp="$(license_poll "$id" "$LICENSE_API" "$kind" || true)"
-    rkind="$(printf '%s' "$resp" | cut -f1)"; msg="$(printf '%s' "$resp" | cut -f2)"
-    case "$rkind" in
-      ACTIVE)
-        # Close the dot line if one is open (a first-poll hit never printed a "waiting" prefix), and word it
-        # for what we were actually waiting on: a click, or just the server picking up the phone.
-        if [ "$waited" = 1 ]; then printf ' '; else printf '    '; fi
-        if [ "$LICENSE_WAIT_SAW_PENDING" = 1 ]; then
-          if [ "$kind" = recovery ]; then echo "approved."; else echo "verified."; fi
-        else echo "got it."; fi
-        # Shape-check before it lands in .env: an unusable value written here would be sticky forever,
-        # since every later run short-circuits on a non-empty Licensing__Token.
-        jwt_ok "$msg" || {
-          echo "  ✖ DuploCloud returned something that isn't a readable license JWT — not writing it to .env." >&2
-          printf '    It said: %.200s\n' "${msg:-<empty>}" >&2
-          echo "    Re-run ./run.sh: DuploCloud emails you a link that recovers this license. If you have" >&2
-          echo "    the JWT already, supply it with ./run.sh --license <jwt>; otherwise contact DuploCloud." >&2
-          exit 1; }
-        setenv Licensing__Token "$msg"; LIC="$msg"
-        license_email_warn "$LIC"
-        license_warn_expiry "$LIC"
-        return 0 ;;
-      REVOKED) [ "$waited" = 1 ] && echo; echo "  ✖ $msg" >&2; return 2 ;;
-      GONE)    [ "$waited" = 1 ] && echo; echo "  ✖ $msg" >&2; return 3 ;;
-      EXPIRED) [ "$waited" = 1 ] && echo; echo "  ✖ $msg" >&2; return 4 ;;
-      PENDING) LICENSE_WAIT_SAW_PENDING=1 ;;
-      # Transport blips, a 429, a proxy hiccup: remember the last one and keep waiting. Only the deadline
-      # ends the loop — a license that arrives on the next poll is worth more than a prompt fired early.
-      ERR)     last="$msg" ;;
-    esac
-    now="$(date +%s)"
-    [ "$now" -ge "$deadline" ] && break
-    # Say what we're waiting on the moment we know it — which needn't be the first poll, since a transport
-    # blip can precede the first PENDING. If dots are already running, close that line before the notice
-    # and open a fresh one after it.
-    if [ "$told" = 0 ] && [ "$LICENSE_WAIT_SAW_PENDING" = 1 ]; then
-      told=1
-      [ "$waited" = 1 ] && { echo; waited=0; }
-      if [ "$kind" = recovery ]; then
-        echo "==> Check your email: we sent $EMAIL a confirmation link."
-        echo "    Click it and press Approve — this run then continues on its own,"
-        echo "    waiting up to $LICENSE_WAIT_HUMAN."
-      else
-        echo "==> Check your email: $EMAIL has to be verified before this run can continue."
-        echo "    Click the verification link you were emailed — this run then continues on its own,"
-        echo "    waiting up to $LICENSE_WAIT_HUMAN."
-      fi
-    fi
+# Poll until the browser step is done. On success sets DEVICE_LIC and DEVICE_EMAIL and returns 0. Returns 1
+# when the code expired (the server said so, or the wait ran out); exits on a refusal or any other 4xx.
+# The wait follows the server's expires_in; LICENSE_WAIT_SECS overrides it (only to exercise the timeout).
+DEVICE_LIC=""; DEVICE_EMAIL=""
+license_device_wait() { # device-code expires_in interval
+  local dc="$1" iv="$3" deadline resp kind msg last="" waited=0
+  deadline=$(( $(date +%s) + ${LICENSE_WAIT_SECS:-$2} ))
+  while [ "$(date +%s)" -lt "$deadline" ]; do
     if [ "$waited" = 0 ]; then waited=1; printf '    waiting'; fi
     printf '.'
-    sleep "$LICENSE_POLL_SECS"
+    sleep "$iv"
+    resp="$(license_device_poll "$dc" "$LICENSE_API" || true)"
+    kind="$(printf '%s' "$resp" | cut -f1)"; msg="$(printf '%s' "$resp" | cut -f2)"
+    case "$kind" in
+      APPROVED) echo " confirmed."
+                DEVICE_LIC="$msg"; DEVICE_EMAIL="$(printf '%s' "$resp" | cut -f3)"
+                return 0 ;;
+      PENDING) ;;
+      SLOW)    iv=$((iv + 5)) ;;
+      EXPIRED) echo; return 1 ;;
+      DENIED|FAIL) echo; echo "  ✖ $msg" >&2; exit 1 ;;
+      # Network blips, 5xx, a 429: remember the last one and keep waiting. Only the deadline ends the loop.
+      *) last="$msg" ;;
+    esac
   done
   [ "$waited" = 1 ] && echo
   [ -n "$last" ] && echo "    (last response: $last)" >&2
   return 1
 }
-# What to print when license_wait gives up. $1 = return code, $2 = the id it polled, $3 = kind.
-license_wait_failed() { # rc id [trial|recovery]
-  local kind="${3:-trial}"
-  case "$1" in
-    2) echo "    That license can't be used. Contact DuploCloud for a license, or supply one you already" >&2
-       echo "    have with ./run.sh --license <jwt>." >&2 ;;
-    3) echo "    Nothing to wait for at ${LICENSE_API}. If you have a license already, supply it with" >&2
-       echo "    ./run.sh --license <jwt>." >&2 ;;
-    # The link lapsed unclicked. Cheap to fix and worth saying so plainly: one re-run sends a new one.
-    4) echo "    Re-run ./run.sh and DuploCloud will email you a fresh link." >&2 ;;
-    # Two different timeouts wearing one exit code. Blaming an unclicked link when the truth is that the
-    # license server never answered sends people hunting through their spam folder for a problem that
-    # isn't there — so only claim a pending verification if we actually saw one.
-    *) if [ "$kind" = recovery ]; then
-         echo "  ✖ Timed out after $LICENSE_WAIT_HUMAN waiting for the confirmation link to be clicked." >&2
-         echo "    Nothing is lost. Click the link emailed to $EMAIL, then re-run ./run.sh: it resumes from" >&2
-         echo "    recovery $2 (saved in .env), so a link clicked late still works and no second email is sent." >&2
-       elif [ "$LICENSE_WAIT_SAW_PENDING" = 1 ]; then
-         echo "  ✖ Timed out after $LICENSE_WAIT_HUMAN waiting for $EMAIL to be verified." >&2
-         echo "    Nothing is lost: your verification is still pending, and completes the moment you" >&2
-         echo "    click the link you were emailed. Then do either:" >&2
-         echo "      ./run.sh                  — picks the license up automatically (request id $2, saved in .env)" >&2
-         echo "      ./run.sh --license <jwt>  — if you already have the JWT" >&2
-         # The other reason no link ever arrives, and the one the two lines above make worse by implying the
-         # only thing to do is wait. Say it here, on the screen the mistyped address actually produces.
-         echo "    Mistyped the address? ./run.sh --email <correct address> — that discards this request" >&2
-         echo "    and starts a new one. (Nothing was issued to $EMAIL, so nothing is given up.)" >&2
-       else
-         echo "  ✖ Gave up after $LICENSE_WAIT_HUMAN — $LICENSE_API never answered." >&2
-         echo "    Nothing is lost: request id $2 is saved in .env. Re-run ./run.sh once you can reach it," >&2
-         echo "    or supply the JWT with ./run.sh --license <jwt> if you already have it." >&2
-       fi ;;
-  esac
+# The whole sign-in: start, show the code, wait. Offers a fresh code when one expires and someone is at the
+# terminal to use it; otherwise says how to start over. On success sets DEVICE_LIC and DEVICE_EMAIL.
+license_device_sign_in() {
+  local resp kind dc uc url exp iv again
+  while :; do
+    resp="$(license_device_start "$LICENSE_API" || true)"
+    kind="$(printf '%s' "$resp" | cut -f1)"
+    if [ "$kind" != OK ]; then
+      echo "  ✖ $(printf '%s' "$resp" | cut -f2)" >&2
+      echo "    The dev kit is licensed and can't start without one — fix the above and re-run ./run.sh," >&2
+      echo "    or supply a license you already have with ./run.sh --license <jwt>." >&2
+      exit 1
+    fi
+    dc="$(printf '%s' "$resp" | cut -f2)"; uc="$(printf '%s' "$resp" | cut -f3)"; url="$(printf '%s' "$resp" | cut -f4)"
+    exp="$(printf '%s' "$resp" | cut -f5)"; iv="$(printf '%s' "$resp" | cut -f6)"
+    echo "==> To get your DuploCloud license, open:"
+    echo "      $url"
+    echo "    and confirm the code $uc"
+    open_browser "$url"
+    license_device_wait "$dc" "$exp" "$iv" && return 0
+    echo "  ✖ The code expired before it was confirmed." >&2
+    if [ "$NONINTERACTIVE" != 1 ] && [ -t 0 ]; then
+      again=""
+      prompt again "The code expired. Start again? [Y/n]" || again=n
+      case "$again" in [nN]*) echo "    Stopped. Run ./run.sh again when you're ready." >&2; exit 1 ;; esac
+    else
+      echo "    Nothing was issued — run ./run.sh again to get a new code." >&2
+      exit 1
+    fi
+  done
 }
+# True when a studio has already been set up for the saved admin: its database holds that admin user, so the
+# admin email can't simply change under it. DUPLO_ADMIN_TOKEN is minted only after a successful login as that
+# admin; the MongoDB data volume covers a run that seeded the database and stopped before minting it.
+studio_initialised() {
+  [ -n "$(getenv DUPLO_ADMIN_TOKEN)" ] && return 0
+  [ -n "${RUNTIME:-}" ] && "$RUNTIME" volume inspect "$(compose_project)_mongo_data" >/dev/null 2>&1
+}
+# (END LICENSE HELPERS)
 
 # Portal password policy (backend): the admin password must be at least this long. A shorter one is
 # accepted by the DB seed, but the first login then returns mustChangePassword instead of a token.
@@ -671,9 +575,8 @@ check_flag_password "$F_PASSWORD" "$PF_SAVED_PW" || exit 1
 
 # ── pre-flight: license checks (run before ANYTHING is written) ───────────────
 # A license is not re-issuable: the server issues exactly ONE trial per email address. It is, however,
-# RECOVERABLE — the server will email the licensee a link that releases the same license to this dev kit —
-# so a lost token costs a click, not the address. Never assume the JWT itself reached their inbox: the
-# server can be configured not to email license contents at all.
+# recoverable — signing in again in the browser with the same address hands back the same license — so a
+# lost token costs a browser step, not the address.
 # The --reset-license guard below is the one that MUST run here, ahead of the block it guards, while .env is
 # still untouched — moving it after would mean refusing a clear that had already happened. The --license shape
 # check is hoisted for a different reason: validating it here rather than where it's consumed is what lets
@@ -684,13 +587,9 @@ if [ -n "$F_LICENSE" ]; then
     echo "  Pass the bare token only — no surrounding quotes, spaces, or line breaks. It is validated exactly as given, because it is stored exactly as given." >&2
     exit 1; }
 fi
-# --reset-license discards every way back to your license — the JWT and both ids it can be re-pulled from.
-# That's fine when a human can read the token we echo and put it back, but not when no one is watching.
-# Recovery has since softened the consequence: the re-request would take the already-issued 400 and enter
-# recovery rather than dead-end. The guard is kept anyway, deliberately — recovery costs the licensee an
-# email round-trip, and a blind run has nobody to click the link — so refuse when we can't prompt (-y, or no
-# tty) and no replacement license was supplied. There is no LICENSE_TRIAL_UUID / LICENSE_RECOVERY_UUID
-# exemption: those ids are exactly what this flag throws away, so they can't also make throwing them away safe.
+# --reset-license discards the JWT. That's fine when a human can read the token we echo and put it back, or
+# sign in again in the browser to get it back, but not when no one is watching: a blind run has nobody to do
+# the browser step. So refuse when we can't prompt (-y, or no tty) and no replacement license was supplied.
 if [ "$RESET_LICENSE" = 1 ] && [ -z "$F_LICENSE" ]; then
   RESET_BLIND=""
   if [ "$NONINTERACTIVE" = 1 ]; then RESET_BLIND="--non-interactive was passed"
@@ -705,7 +604,7 @@ if [ "$RESET_LICENSE" = 1 ] && [ -z "$F_LICENSE" ]; then
     echo "    DuploCloud issues only ONE license per email address and will not re-issue this one:" >&2
     echo "    $RESETLIC" >&2
     echo "    Re-run with the same flags plus --license <jwt> (that value), or drop -y and run from a" >&2
-    echo "    terminal, where a later run can recover the same license by emailing you a link." >&2
+    echo "    terminal, where a later run can get the same license back by signing in again in the browser." >&2
     echo "    (If you only meant to wipe the DB and start over, drop --reset-license: plain --reset keeps your license.)" >&2
     exit 1
   fi
@@ -736,10 +635,11 @@ if [ -f .env.example ]; then
 fi
 
 # ── --reset: wipe DB + configured values ──────────────────────────────────────
-# Licensing__Token and LICENSE_TRIAL_UUID are deliberately NOT in the cleared-key list: a license is not
-# stack state, nothing about a fresh DB invalidates it, and the server will not issue a second one for this
-# address. Clearing it here would only mean re-fetching the identical string a moment later — and dead-ending
-# whenever that fetch failed. --reset-license (below) is how you ask for it to actually go away.
+# Licensing__Token is deliberately NOT in the cleared-key list: a license is not stack state, nothing about a
+# fresh DB invalidates it, and the server will not issue a second one for this address. Clearing it here would
+# only mean a browser sign-in to fetch the identical string a moment later. --reset-license (below) is how you
+# ask for it to actually go away. The admin email is cleared, but the license block sets it again from the
+# license's email claim.
 if [ "$RESET" = 1 ]; then
   echo "==> --reset: tearing down stack + volumes (DB, agents, file store)…"
   "$RUNTIME" compose down -v 2>/dev/null || true
@@ -760,33 +660,24 @@ if [ "$RESET" = 1 ]; then
   else echo "    cleared configured values (your license is kept)."; fi
 fi
 
-# ── --reset-license: forget the license and the request id it came from ───────
+# ── --reset-license: forget the license ───────────────────────────────────────
 if [ "$RESET_LICENSE" = 1 ]; then
   # The pre-flight section above has already refused the cases where losing this token would be silent.
   OLDLIC="$(getenv Licensing__Token)"
   # On stderr, not stdout: this is the last chance to see the token before it's cleared, and it has to
-  # survive `./run.sh --reset-license > some.log`. It isn't the only copy — a later run can recover the same
-  # license by email — but that costs a click, and the server will never issue a second one.
+  # survive `./run.sh --reset-license > some.log`. It isn't the only copy — signing in again in the browser
+  # with the same address hands back the same license — but the server will never issue a second one.
   if [ -n "$OLDLIC" ]; then
     echo "==> Clearing your license. DuploCloud issues only ONE license per email address and won't" >&2
     echo "    re-issue it — restore this value with ./run.sh --license <jwt>, or let a later run" >&2
-    echo "    recover it by emailing you a confirmation link:" >&2
+    echo "    get it back by signing in again in the browser with the same address:" >&2
     echo "    $OLDLIC" >&2
   fi
-  # The request id goes too, and so does any recovery handle: an approved recovery keeps serving the same
-  # token, so leaving either behind would make the clear a no-op — the license block would re-pull the very
-  # license we just discarded. "Forget the license" has to mean forgetting every handle to it.
-  { [ -n "$(getenv LICENSE_TRIAL_UUID)" ] || [ -n "$(getenv LICENSE_RECOVERY_UUID)" ]; } &&
-    echo "    (Dropping the request id as well, so nothing re-fetches it.)" >&2
-  setenv LICENSE_TRIAL_UUID ""
-  setenv LICENSE_RECOVERY_UUID ""
-  # The address those ids were requested for goes with them: it exists only to say whose the ids are, so
-  # keeping it once they're gone would leave a stale name to compare a future request against.
-  setenv LICENSE_REQUEST_EMAIL ""
-  # Replace rather than clear-then-maybe-write: the write in the license block is ~90 lines and one
-  # email gate away, and a run that exits in between must not leave the key transiently empty.
-  if [ -n "$F_LICENSE" ]; then setenv Licensing__Token "$F_LICENSE"; else setenv Licensing__Token ""; fi
-  echo "    cleared the license."
+  # With --license, the old value stays until the license block stores the new one: a run that stops in
+  # between (a crash, or a --license for another address on a studio already set up) must not leave the key
+  # empty or holding a license the license block refused.
+  if [ -n "$F_LICENSE" ]; then echo "    the --license value takes its place once the license step accepts it."
+  else setenv Licensing__Token ""; echo "    cleared the license."; fi
 fi
 
 # `read` with no `-e` has no line editor to intercept special keys, so a terminal that sends an escape
@@ -866,197 +757,98 @@ BEDROCK_EXTRA_MODELS="us.anthropic.claude-opus-5-5"
 echo "==> Setup (prompts appear only for values not already set)…"
 # Very basic email sanity check: name@example.com (no spaces).
 email_valid() { printf '%s' "$1" | grep -qE '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$'; }
-# Same address? Compared case-insensitively: mail domains are case-insensitive and plenty of people
-# capitalise their own name, so Andy@Example.com and andy@example.com are one person. Only used to decide
-# whether a saved license request still belongs to the address in front of us — treating those two as
-# different would throw away a perfectly live request over nothing.
-email_eq() { # a b
-  [ "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" = "$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')" ]
-}
-EMAIL="$(resolve "$F_EMAIL" Authentication__LocalAdminEmail 'Admin email')"
-while ! email_valid "$EMAIL"; do
-  echo "Invalid email address: '${EMAIL:-<empty>}' (expected name@example.com)." >&2
-  { [ "$NONINTERACTIVE" = 1 ] || [ -n "$F_EMAIL" ]; } && exit 1
-  prompt EMAIL 'Admin email'
-done
 
 # ── license (BEGIN LICENSE BLOCK) ────────────────────────────────────────────
-# The dev kit is licensed. The trial license is issued to the admin email above (the company
-# is derived from its domain) and stored as Licensing__Token, which the studio container reads
-# through docker-compose's env_file (→ Licensing:Token). ONE trial per email address: if the server says it
-# already issued one, we recover that license rather than asking for anything — the server emails the
-# licensee a link, and clicking it releases the same token to this dev kit.
-# The license server verifies the address before it issues anything: the POST returns a trial id and an
-# email goes out, and the license only exists once the recipient clicks the link. We save that id as
-# LICENSE_TRIAL_UUID (and a recovery's id as LICENSE_RECOVERY_UUID) and poll it, so an interrupted or
-# timed-out run resumes instead of starting over — re-requesting is not an option, the second POST just
-# takes the already-issued 400.
+# The dev kit is licensed. The license is a JWT stored as Licensing__Token, which the studio container reads
+# through docker-compose's env_file (→ Licensing:Token). A run with no license gets one through device
+# sign-in (license_device_sign_in above): the person confirms a short code and their email in a browser.
+# The license's email is this install's admin login, so there is no admin-email prompt: the email claim of
+# the license (the address confirmed in the browser, or the one a --license token carries) is written to
+# Authentication__LocalAdminEmail and Authentication__SuperUsers below, so the license and the login can never
+# disagree. Two exceptions (see below): a NEW license for another address on a studio already set up for
+# another admin is refused and the run stops, and a saved license that disagrees with the saved admin only warns.
 # The license server is a built-in default, not a shipped .env key — the studio defaults to the same host
 # on its side. Setting LICENSE_API_URL in .env still overrides it, for when DuploCloud says to point
 # somewhere else; nothing writes that key, so it stays yours once you add it.
 LICENSE_API="$(getenv LICENSE_API_URL)"; [ -z "$LICENSE_API" ] && LICENSE_API="https://console.duplocloud.com"
+[ -n "$F_EMAIL" ] && echo "--email is no longer needed: your admin email comes from the browser step." >&2
+# Handles from the old emailed-link flow, which nothing reads any more. Removed outright (setenv KEY "" would
+# leave a blank line behind for every install that ever had them).
+for k in LICENSE_TRIAL_UUID LICENSE_RECOVERY_UUID LICENSE_REQUEST_EMAIL; do delenv "$k"; done
+OLD_ADMIN_EMAIL="$(getenv Authentication__LocalAdminEmail)"
 LIC="$(getenv Licensing__Token)"
+# A license obtained on THIS run (--license, or the browser) is held in NEW_LIC and written only after the
+# admin-email check below, which may refuse it. A saved license is never refused: it is what the studio runs on.
+NEW_LIC=""
 if [ -n "$F_LICENSE" ]; then
   # Shape already checked in pre-flight (before --reset-license could blank the token it replaces).
-  setenv Licensing__Token "$F_LICENSE"; LIC="$F_LICENSE"
-  echo "==> License set from --license."
-  license_warn_expiry "$LIC"
+  NEW_LIC="$F_LICENSE"
 elif [ -n "$LIC" ]; then
-  # Silent on the happy path: a license that is present and fine is not news. license_email_warn and
-  # license_warn_expiry print only when something is actually wrong (wrong address, expiring, expired).
-  license_email_warn "$LIC"
+  # Silent on the happy path: a license that is present and fine is not news. license_warn_expiry prints
+  # only when something is actually wrong (unreadable, expiring, expired).
   license_warn_expiry "$LIC"
 else
-  # Whose request is it? A saved id is only worth polling if it belongs to the address we are licensing.
-  # Mistype the email on the first run and that run stores an id for the typo'd address, the verification
-  # mail goes to an inbox nobody reads, and the run times out — leaving behind an id that every later run
-  # would re-poll, re-sending to the same wrong address. Correcting the address wouldn't help, not even with
-  # --email: the id outranks it. That is a dead end with no way out of the CLI, so close it here. If the
-  # address changed, these ids are handles to somebody else's request; drop them and license the address
-  # actually in front of us. Nothing is lost — an unverified request holds no license.
-  # Only when we have a stored address to compare against: a .env written by an older dev kit carries the ids
-  # and no LICENSE_REQUEST_EMAIL, and a resumable request must not be discarded merely because this upgrade
-  # can't tell whose it is. An issued license is never in scope — a non-empty Licensing__Token took the branch
-  # above, where license_email_warn flags a mismatched address without touching a token the server won't re-issue.
-  REQ_EMAIL="$(getenv LICENSE_REQUEST_EMAIL)"
-  if [ -n "$REQ_EMAIL" ] && ! email_eq "$REQ_EMAIL" "$EMAIL"; then
-    echo "==> Admin email changed (was $REQ_EMAIL, now $EMAIL)."
-    echo "    Discarding the pending license request for $REQ_EMAIL — it can only ever verify that address."
-    setenv LICENSE_TRIAL_UUID ""
-    setenv LICENSE_RECOVERY_UUID ""
-    setenv LICENSE_REQUEST_EMAIL ""
-  fi
-  # Re-fetch first, request second. An id in .env already names a license — issued, or one click away from
-  # it — and re-POSTing could only take the already-issued 400 and start the recovery dance over. This is
-  # the whole story for a timed-out run, a Ctrl-C during the wait, and a hand-blanked Licensing__Token
-  # (blank the line, keep the id, and the next run pulls your license back down).
-  #
-  # A saved recovery outranks a saved trial id: it is the newer handle, and the one that survives a link
-  # clicked after this script gave up waiting. An approved recovery keeps serving the token, so this also
-  # quietly re-pulls the license whenever Licensing__Token alone is blanked.
-  REC_ID="$(getenv LICENSE_RECOVERY_UUID)"
-  if [ -n "$REC_ID" ]; then
-    echo "==> Fetching your license (recovery $REC_ID)…"
-    WRC=0; license_wait "$REC_ID" recovery || WRC=$?
-    case "$WRC" in
-      0) : ;;                        # LIC is set — everything below is skipped
-      # Unknown id (a changed LICENSE_API_URL, a hand-edited value) or a link that lapsed unclicked: the
-      # handle is spent either way. Drop it and fall through — the request below re-enters recovery, and
-      # the server emails a fresh link.
-      3|4) echo "    Requesting a fresh confirmation link." >&2
-           setenv LICENSE_RECOVERY_UUID ""; REC_ID="" ;;
-      *) license_wait_failed "$WRC" "$REC_ID" recovery; exit 1 ;;
-    esac
-  fi
-  TRIAL_ID="$(getenv LICENSE_TRIAL_UUID)"
-  if [ -z "$LIC" ] && [ -n "$TRIAL_ID" ]; then
-    # Deliberately neutral: this id may be an unverified request from a minute ago or a license issued long
-    # ago that we're just re-reading, and only the first poll knows which. license_wait prints the
-    # check-your-email guidance itself if it turns out to be needed.
-    echo "==> Fetching your license (request id $TRIAL_ID)…"
-    WRC=0; license_wait "$TRIAL_ID" || WRC=$?
-    case "$WRC" in
-      0) : ;;                        # LIC is set — the request loop below is skipped
-      3) # This server has never heard of that id (wrong LICENSE_API_URL, or a hand-edited value). Drop it
-         # and request normally rather than stranding the run on a pointer to nothing.
-         echo "    Ignoring it and requesting a fresh license." >&2
-         setenv LICENSE_TRIAL_UUID ""; TRIAL_ID="" ;;
-      *) license_wait_failed "$WRC" "$TRIAL_ID"; exit 1 ;;
-    esac
+  license_device_sign_in
+  # Shape-check before it lands in .env: an unusable value written here would be sticky, since every later
+  # run short-circuits on a non-empty Licensing__Token.
+  jwt_ok "$DEVICE_LIC" || {
+    echo "  ✖ DuploCloud returned something that isn't a readable license JWT — not writing it to .env." >&2
+    printf '    It said: %.200s\n' "${DEVICE_LIC:-<empty>}" >&2
+    echo "    Re-run ./run.sh (signing in again hands back the same license), or contact DuploCloud." >&2
+    exit 1; }
+  NEW_LIC="$DEVICE_LIC"
+fi
+# The admin email is the license's email claim: that is what the studio enforces. A token we can't read keeps
+# whatever admin email .env already has (license_warn_expiry has already said the token needs replacing).
+EMAIL="$(jwt_claims "${NEW_LIC:-$LIC}" | cut -f2 || true)"
+if [ -n "$DEVICE_EMAIL" ] && [ -n "$EMAIL" ] && [ "$DEVICE_EMAIL" != "$EMAIL" ]; then
+  echo "    ⚠ DuploCloud said the sign-in was for $DEVICE_EMAIL, but the license is for $EMAIL — using $EMAIL." >&2
+fi
+[ -n "$EMAIL" ] || EMAIL="$OLD_ADMIN_EMAIL"
+if ! email_valid "$EMAIL"; then
+  echo "  ✖ Couldn't read a usable email address from your license ('${EMAIL:-<empty>}'), and it is your admin login." >&2
+  echo "    Supply a license with ./run.sh --license <jwt>, or blank Licensing__Token in .env and re-run ./run.sh" >&2
+  echo "    to sign in again in the browser." >&2
+  exit 1
+fi
+# Addresses are compared ignoring case. The console lower-cases every address, so a license's email claim is
+# always lower-case, while an admin email typed into an older dev kit may not be: an install whose admin is
+# Andy@Example.com keeps that spelling, because that is the login already in its studio's database.
+if [ -n "$OLD_ADMIN_EMAIL" ] && [ "$OLD_ADMIN_EMAIL" != "$EMAIL" ]; then
+  if [ "$(printf '%s' "$OLD_ADMIN_EMAIL" | tr '[:upper:]' '[:lower:]')" = "$(printf '%s' "$EMAIL" | tr '[:upper:]' '[:lower:]')" ]; then
+    EMAIL="$OLD_ADMIN_EMAIL"
+  elif [ -z "$NEW_LIC" ]; then
+    # The saved license and the saved admin disagree (an install from before the admin email came from the
+    # license). Warn, as before, and change nothing: switching the admin under a running studio breaks it.
+    echo "    ⚠ this license was issued to $EMAIL, not $OLD_ADMIN_EMAIL — the studio enforces the license's email claim." >&2
+    EMAIL="$OLD_ADMIN_EMAIL"
+  elif [ "$RESET" != 1 ] && studio_initialised; then
+    # A new license for another address on a studio set up for OLD. Switching the admin here would break the
+    # install: the studio's admin user, DUPLO_ADMIN_TOKEN and the workspace permissions all belong to OLD, so
+    # the login below would fail. Store nothing and stop; signing in again hands back the same license.
+    echo "==> Your license is for $EMAIL, but this studio was set up for $OLD_ADMIN_EMAIL. Nothing was changed." >&2
+    echo "    Either:" >&2
+    if [ -n "$F_LICENSE" ]; then
+      # Plain --reset would keep the saved (old) token and bring the old admin straight back, wiping the
+      # studio for nothing. With --reset the old admin is blanked, so this --license is stored and becomes it.
+      echo "      ./run.sh --reset --license <jwt>  recreate the studio's admin as $EMAIL with this license" >&2
+      echo "                                        (agents and data in the studio are wiped), or" >&2
+      echo "      ./run.sh (without --license)      keep this studio as it is; its admin stays $OLD_ADMIN_EMAIL." >&2
+    else
+      echo "      ./run.sh --reset          recreate the studio's admin as $EMAIL (you confirm it in the browser" >&2
+      echo "                                again; agents and data in the studio are wiped), or" >&2
+      echo "      ./run.sh --reset-license  sign in again and confirm $OLD_ADMIN_EMAIL in the browser, to keep" >&2
+      echo "                                this studio as it is." >&2
+    fi
+    exit 1
+  else
+    echo "==> Admin email is now $EMAIL (from your license; was $OLD_ADMIN_EMAIL)."
   fi
 fi
-if [ -z "$LIC" ]; then
-  # ${…} braces are required: in a UTF-8 locale bash reads the following '…' bytes as part of the
-  # variable name, so a bare "$EMAIL…" dies under `set -u` as an unbound variable.
-  echo "==> Verifying your email address ${EMAIL}…"
-  TRIES=0
-  while :; do
-    TRIES=$((TRIES+1))
-    RESP="$(license_request "$EMAIL" "$LICENSE_API" || true)"
-    KIND="$(printf '%s' "$RESP" | cut -f1)"; MSG="$(printf '%s' "$RESP" | cut -f2)"
-    case "$KIND" in
-      OK)
-        # Shape-check the server's own token before it lands in .env. An unusable value written here
-        # would be sticky forever: every later run short-circuits on the non-empty token, so the CLI
-        # could never recover on its own.
-        jwt_ok "$MSG" || {
-          echo "  ✖ DuploCloud returned something that isn't a readable license JWT — not writing it to .env." >&2
-          printf '    It said: %.200s\n' "${MSG:-<empty>}" >&2   # capped: the license field is not a message
-          echo "    This address may still count as used, so don't try another one. Re-run ./run.sh to" >&2
-          echo "    recover the license by email link, or contact DuploCloud." >&2
-          exit 1; }
-        setenv Licensing__Token "$MSG"; LIC="$MSG"
-        echo "    done."
-        license_warn_expiry "$LIC"
-        break ;;
-      PENDING)
-        # The server accepted the request and emailed a verification link; the license doesn't exist until
-        # that link is clicked. Persist the trial id BEFORE waiting: a Ctrl-C, a closed laptop, or the
-        # timeout below must all leave behind something the next run can poll, because the address is
-        # already spent and a second POST can only 400.
-        setenv LICENSE_TRIAL_UUID "$MSG"
-        # And the address it was made for, written in the same breath so the two can never disagree. It is the
-        # only record of whose request this is: Authentication__LocalAdminEmail isn't written until ~120 lines
-        # below, and the timed-out run that makes this id matter exits long before reaching it.
-        setenv LICENSE_REQUEST_EMAIL "$EMAIL"
-        # No "check your email" banner here: license_wait prints it on the first PENDING, which for a
-        # just-created request is the very next line anyway. One copy, printed where it's known to be true.
-        WRC=0; license_wait "$MSG" || WRC=$?
-        [ "$WRC" = 0 ] || { license_wait_failed "$WRC" "$MSG"; exit 1; }
-        break ;;
-      EMAIL)
-        echo "  ✖ $MSG" >&2
-        [ "$NONINTERACTIVE" = 1 ] && { echo "    Re-run with --email <addr> — most work and personal addresses are accepted; privacy-relay and disposable domains are not." >&2; exit 1; }
-        [ "$TRIES" -ge 3 ] && { echo "Giving up after $TRIES attempts — re-run with --email <addr>." >&2; exit 1; }
-        prompt EMAIL 'Email address' || { echo "No email provided — re-run with --email <addr>." >&2; exit 1; }
-        while ! email_valid "$EMAIL"; do
-          echo "Invalid email address: '${EMAIL:-<empty>}' (expected name@example.com)." >&2
-          prompt EMAIL 'Email address' || { echo "No email provided — re-run with --email <addr>." >&2; exit 1; }
-        done ;;
-      ISSUED)
-        # The address already has a trial. When the server can recover it this is not an error the user has
-        # to act on — so don't print one: POST the recovery endpoint and the license comes back the moment
-        # they click the link it emails. Nothing is re-issued; recovery returns the same token and expiry.
-        RECPATH="$(printf '%s' "$RESP" | cut -f3)"
-        if [ -z "$RECPATH" ]; then
-          # No recovery offered: an older license server, or a trial that was revoked rather than issued.
-          echo "  ✖ $MSG" >&2
-          echo "    DuploCloud issues one license per address and has no recovery for this one. Supply the" >&2
-          echo "    license you already have with ./run.sh --license <jwt>, or contact DuploCloud." >&2
-          exit 1
-        fi
-        echo "==> $EMAIL is already registered — recovering your existing license."
-        RRESP="$(license_recover "$EMAIL" "$LICENSE_API" "$RECPATH" || true)"
-        RKIND="$(printf '%s' "$RRESP" | cut -f1)"; RMSG="$(printf '%s' "$RRESP" | cut -f2)"
-        case "$RKIND" in
-          OK) : ;;
-          NONE)
-            echo "  ✖ $RMSG" >&2
-            echo "    Supply the license you already have with ./run.sh --license <jwt>, or contact DuploCloud." >&2
-            exit 1 ;;
-          *)
-            echo "  ✖ ${RMSG:-recovery request failed}" >&2
-            echo "    Nothing was lost and nothing was re-issued — re-run ./run.sh once that's resolved." >&2
-            exit 1 ;;
-        esac
-        # Persist the handle BEFORE waiting. A Ctrl-C, a closed laptop, or the timeout below must leave
-        # behind the id that lets the next run collect a link clicked late — without it the server would see
-        # no pending recovery and email a second link the user has to click all over again.
-        setenv LICENSE_RECOVERY_UUID "$RMSG"
-        setenv LICENSE_REQUEST_EMAIL "$EMAIL"      # same reason as the trial id above: the handle is per-address
-        WRC=0; license_wait "$RMSG" recovery || WRC=$?
-        [ "$WRC" = 0 ] || { license_wait_failed "$WRC" "$RMSG" recovery; exit 1; }
-        break ;;
-      *)
-        echo "  ✖ ${MSG:-license request failed}" >&2
-        echo "    The dev kit is licensed and can't start without one — fix the above and re-run ./run.sh." >&2
-        # Once the token is blank (a --reset-license, a fresh clone) the next run takes the already-issued
-        # 400 — which is now the entrance to recovery, not a dead end. Say so, and name the shortcut.
-        echo "    If a license already exists for this address, re-running is enough: DuploCloud emails" >&2
-        echo "    you a link that recovers it. Or supply the JWT directly: ./run.sh --license <jwt>" >&2
-        exit 1 ;;
-    esac
-  done
+if [ -n "$NEW_LIC" ]; then
+  setenv Licensing__Token "$NEW_LIC"; LIC="$NEW_LIC"
+  [ -n "$F_LICENSE" ] && echo "==> License set from --license."
+  license_warn_expiry "$LIC"
 fi
 # (END LICENSE BLOCK)
 
