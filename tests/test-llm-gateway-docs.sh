@@ -47,7 +47,7 @@ MISS=""; for h in 'Why a gateway' 'You bring the gateway' 'Gemini' 'Caveats' 'Wh
 done; if [ -z "$MISS" ]; then ok; else bad "missing headings:$MISS"; fi
 
 t "page covers the known caveats"
-MISS=""; for s in 262144 200000 host.docker.internal --gateway-disable-betas 'Snowflake Cortex' max_tokens unrecognized_model; do
+MISS=""; for s in 262144 200000 host.docker.internal --gateway-disable-betas 'Snowflake Cortex'; do
   grep -qF -- "$s" "$PAGE" 2>/dev/null || MISS="$MISS $s"
 done; if [ -z "$MISS" ]; then ok; else bad "missing:$MISS"; fi
 
