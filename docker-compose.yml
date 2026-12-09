@@ -80,6 +80,8 @@ services:
       - MongoDB__ConnectionString=mongodb://authuser:${MONGO_ROOT_PASSWORD}@mongo:27017/?retryWrites=false
       - MongoDB__DatabaseName=duplo-ai-helpdesk
       - ASPNETCORE_URLS=http://+:60021
+      # Reported as the Tag on /app/version (helm sets it from the image tag).
+      - RELEASE_TAG=${STUDIO_TAG}
       # Published-image paths (Dockerfile.core stages resources at /app; SDK feed + extension-studio dir).
       - AIStudio__ResourcesSourcePath=/app/resources
       - AIStudio__SdkFeedPath=/app/sdk
@@ -161,6 +163,8 @@ services:
     restart: unless-stopped
     environment:
       - PERSISTENT_VOLUME_STORAGE=/data
+      # Reported as the Tag on /app/version (helm sets it from the image tag).
+      - RELEASE_TAG=${AGENT_TAG}
       # Every route but health requires this bearer once it is set. The studio reads the same value from .env
       # through its env_file and sends it on each agent call. Empty, the agent accepts any caller.
       - CCA_API_AUTH_TOKEN=${Agent__ApiAuthToken:-}
@@ -279,6 +283,16 @@ services:
       - ./nginx/default.conf:/tpl/default.conf:ro
       - nginx_conf:/out
 
+  # Writes the AI UI's release.json, the file helm serves from a downwardAPI volume; missing, the Tag shows "—".
+  init-ui-release:
+    image: busybox:1.36
+    command:
+      - sh
+      - -c
+      - printf '{"release_tag":"%s"}' '${UI_TAG}' > /out/release.json
+    volumes:
+      - ui_release:/out
+
   duplo-ui:
     image: quay.io/duplocloud/duplo-ai-helpdesk-ui:${UI_TAG}
     pull_policy: missing
@@ -290,10 +304,13 @@ services:
       # (same-origin, no CORS). The whole directory is replaced: the image ships only default.conf in
       # there, and tests/test-ui-nginx.sh guards that assumption.
       - nginx_conf:/etc/nginx/conf.d:ro
+      - ui_release:/usr/share/nginx/html/ai-suite-dist/release:ro
     depends_on:
       duplo-ai-studio:
         condition: service_started
       init-nginx-conf:
+        condition: service_completed_successfully
+      init-ui-release:
         condition: service_completed_successfully
 
   # Published on loopback only: the container runs privileged and the terminal server authenticates nobody, so a
@@ -384,6 +401,7 @@ services:
 
 volumes:
   nginx_conf:
+  ui_release:
   mongo_data:
   platform_data:
   extension_studio_data:

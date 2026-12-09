@@ -18,6 +18,7 @@ Nothing here builds from source. Every service pulls a published image pinned by
 | `xterm` | `quay.io/duplocloud/duplo-xterm` | 6061 (loopback) | In-browser terminal. The browser reaches it on the published host port, so `AIStudio__XtermHost` must be host-reachable. Published on `127.0.0.1` only and limited to the portal's origins through `ALLOWED_ORIGINS`, since the container runs privileged and the terminal server has no authentication of its own. |
 | `installer` | `quay.io/duplocloud/helpdesk-installer` | none | Installs and upgrades agents through the studio's API, from your builds in the read-only `extensions/` mount and, when configured, the license server's catalog. The studio calls it at `Extensions__InstallerUrl`, so it publishes no host port. See [Installing an agent](../README.md#installing-an-agent). |
 | `init-perms` | `busybox:1.36` | none | One-shot. Chowns the shared named volumes to uid 1001 so the non-root studio and agent can write them, and the installer's state volume to 65532, its distroless nonroot user. Named volumes are created root-owned, so this runs on every startup. |
+| `init-ui-release` | `busybox:1.36` | none | One-shot. Writes `release.json` from `UI_TAG` for the AI UI's Tag on the version page, the file the helm chart serves from a downwardAPI volume. The studio and agent get theirs as `RELEASE_TAG`. |
 
 Ports shown are the dev kit's `.env.example` defaults, mostly offset from the platform's standard ports so
 this stack can run alongside a full local platform. See [configuration.md](configuration.md#host-ports).
@@ -47,6 +48,7 @@ the UI, but each upload fails. See [configuration.md](configuration.md#knowledge
 | `claude_sessions` | agent | Agent sessions, under its real home (`/home/appuser/.claude`). |
 | `qdrant_data` | qdrant | Knowledge Base vectors and their payloads. |
 | `installer_state` | installer | The installer's status record, `installer-status.json`. |
+| `ui_release` | duplo-ui (read-only) | `release.json`, served at `/ai-suite-dist/release/release.json`. Rewritten by `init-ui-release` on every startup. |
 
 Because agents live in a named volume **and** are recorded in Mongo, they survive a container
 recreate: `ExtensionReplayHostedService` re-registers the active records on boot. That is why
