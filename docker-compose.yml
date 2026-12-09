@@ -174,7 +174,7 @@ services:
       - ENABLE_WEB_SEARCH=true
       - WEB_SEARCH_BACKEND=auto
       - APPROVAL_CALLBACK_TIMEOUT=50
-      - MCP_TIMEOUT=1800
+      - MCP_TIMEOUT=30000
       - CCA_DISABLE_BWRAP=true
       - CLAUDECODE=''
       # ── LLM provider (agent picks by precedence: ANTHROPIC_API_KEY → gateway (ANTHROPIC_BASE_URL
