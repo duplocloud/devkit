@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build an extension into <dir>/dist/extension.zip, against the locally-running platform's SDK feed.
+# Build an agent into <dir>/dist/agent.zip, against the locally-running platform's SDK feed.
 # Mirrors the duplo-extension-dev skill (fetch SDK → dotnet publish → npm build → zip).
 #
 # The build runs inside the builder container (.NET SDK 10 + Node 22) so Docker Compose is the only
@@ -40,10 +40,16 @@ fi
 [ -f "$DIR/manifest.json" ] || { echo "No manifest.json in $DIR" >&2; exit 1; }
 
 # Delegates to the builder container unless we're already native (see the header). Never returns in
-# the container case.
-[ "$VALIDATE_ONLY" = 1 ] || builder_dispatch scripts/build-extension.sh "$DIR"
+# the container case. --validate-only skips the container and runs the naming gate below on this host, so
+# it needs jq here; without it the gate would report every manifest as invalid JSON.
+if [ "$VALIDATE_ONLY" = 1 ]; then
+  command -v jq >/dev/null 2>&1 || { echo "ERROR: --validate-only runs the naming gate on this host and needs jq, which is not installed." >&2; exit 1; }
+else
+  builder_dispatch scripts/build-extension.sh "$DIR"
+fi
 
-# From here down we are native and the toolchain is present — builder_dispatch guarantees it.
+# From here down the toolchain is present: builder_dispatch guarantees it for a build, and --validate-only has
+# just checked for the one tool it uses.
 
 # Naming gate — enforce the canonical convention BEFORE building (fails fast, no network needed). The platform
 # shares one runtime across all extensions, so every customer-facing name MUST be namespaced under extensions/
@@ -193,8 +199,8 @@ EOF
   fi
 fi
 
-# No leftover template identifiers in a renamed extension. Samples/templates may keep 'Hello' names (reference
-# code), but a real extension under extensions/<name>/ must rename the FE off the template (see the FE rename
+# No leftover template identifiers in a renamed agent. Samples/templates may keep 'Hello' names (reference
+# code), but a real agent under extensions/<name>/ must rename the FE off the template (see the FE rename
 # table in reference/02-authoring-guide.md).
 case "$DIR" in
   *samples/*|*templates/*) ;;
@@ -212,7 +218,7 @@ case "$DIR" in
 esac
 
 if [ "$viol" -ne 0 ]; then
-  echo "ERROR: extension naming validation failed — fix the ✗ items above (reference/00-naming.md)." >&2
+  echo "ERROR: agent naming validation failed — fix the ✗ items above (reference/00-naming.md)." >&2
   exit 1
 fi
 echo "    naming OK"
@@ -301,9 +307,9 @@ echo "    agent-spec decrypt check OK"
 
 # --- Which SDKs to build against. ----------------------------------------------------------------------------
 # Empty (the default) keeps today's single build from the running host's SDK, stamped with its digest, at
-# dist/extension.zip. A non-empty DUPLO_SDK_VERSIONS (one per line, or comma-separated) builds one bundle per
+# dist/agent.zip. A non-empty DUPLO_SDK_VERSIONS (one per line, or comma-separated) builds one bundle per
 # version, each restored from the package feed (nuget.config's nuget.org source) rather than a host, so no
-# DUPLO_HOST is needed to build. Each goes to dist/sdk-<version>/extension.zip, which is what the release action
+# DUPLO_HOST is needed to build. Each goes to dist/sdk-<version>/agent.zip, which is what the release action
 # walks. The release action hands the list over one per line, so a repository variable holds that form too.
 SDK_VERSIONS=()
 for v in $(printf '%s' "${DUPLO_SDK_VERSIONS:-}" | tr ',' ' '); do
@@ -381,8 +387,8 @@ project_refs() {
   local csproj="$1" dir ref
   dir="$(cd "$(dirname "$csproj")" && pwd -P)"
   { tr '\n' ' ' < "$csproj" 2>/dev/null | sed -E 's/<!--([^-]|-[^-])*-->//g' \
-      | grep -oE '<ProjectReference[^>]*Include="[^"]+"' || true; } \
-    | sed -E 's/.*Include="([^"]+)".*/\1/' | tr '\\' '/' \
+      | grep -oE '<ProjectReference[^>]*Include=("[^"]+"|'"'"'[^'"'"']+'"'"')' || true; } \
+    | sed -E 's/.*Include=["'"'"']([^"'"'"']+)["'"'"'].*/\1/' | tr '\\' '/' \
     | while IFS= read -r ref; do
         case "$ref" in
           *'$('*|*'*'*|*'?'*|*';'*) printf '%s\n' "$ref"; continue ;;
@@ -463,7 +469,7 @@ if [ -n "${ARMDOT_LICENSE_FILE_PATH:-}" ]; then
 fi
 
 # build_one <sdk-version> <sdk-digest> <out-dir>: publish the backend against one SDK version (obfuscated when a
-# license is set), compute the host-provided assembly set for that version, and assemble <out-dir>/extension.zip
+# license is set), compute the host-provided assembly set for that version, and assemble <out-dir>/agent.zip
 # with the shared frontend. The SDK is resolved through nuget.config: the host bundle under backend/sdk-packages
 # in host mode, else nuget.org. An empty digest is omitted from the manifest; nothing consumes sdkDigest, and a
 # feed build has no host bundle to fingerprint.
@@ -562,14 +568,14 @@ CSPROJ_EOF
   [ -d "$DIR/skills" ] && cp -r "$DIR/skills/." "$pkg/skills/"
   [ -d "$DIR/resources-frontend-templates" ] && cp -r "$DIR/resources-frontend-templates" "$pkg/resources-frontend-templates"
   # Replace, don't append: zip updates in place, so a stale archive would keep entries no longer in $pkg.
-  rm -f "$out/extension.zip"
-  ( cd "$pkg" && zip -rq "$out/extension.zip" . )
-  echo "==> [$sdk_ver] Done: $out/extension.zip"
-  du -sh "$pkg/backend" "$pkg/fe" "$out/extension.zip" 2>/dev/null | sed 's/^/    /'
+  rm -f "$out/agent.zip"
+  ( cd "$pkg" && zip -rq "$out/agent.zip" . )
+  echo "==> [$sdk_ver] Done: $out/agent.zip"
+  du -sh "$pkg/backend" "$pkg/fe" "$out/agent.zip" 2>/dev/null | sed 's/^/    /'
 }
 
 if [ "${#SDK_VERSIONS[@]}" -eq 0 ]; then
-  # Host mode (unchanged behaviour): fetch the running host's SDK, stamp its digest, write dist/extension.zip.
+  # Host mode (unchanged behaviour): fetch the running host's SDK, stamp its digest, write dist/agent.zip.
   echo "==> Fetching SDK feed from $BASE_URL"
   auth=()
   [ -n "${TOKEN:-}" ] && auth=(-H "Authorization: Bearer $TOKEN")
@@ -582,7 +588,7 @@ if [ "${#SDK_VERSIONS[@]}" -eq 0 ]; then
   if [ -z "$SDK_VER" ]; then
     echo "ERROR: could not read the host SDK version from $BASE_URL/v1/aiservicedesk/extensions/sdk-version" >&2
     echo "       HTTP $SDK_CODE — response (first 300 chars): $(printf '%s' "$SDK_RESP" | tr -d '\r' | head -c 300)" >&2
-    echo "       Check DUPLO_HOST is the AI Helpdesk studio base URL (serving /v1/aiservicedesk), is reachable," >&2
+    echo "       Check DUPLO_HOST is the DuploCloud AI studio base URL (serving /v1/aiservicedesk), is reachable," >&2
     echo "       has no trailing path, and that TOKEN is set. To build without a host, set DUPLO_SDK_VERSIONS." >&2
     exit 1
   fi

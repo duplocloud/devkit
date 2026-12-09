@@ -10,6 +10,7 @@ Everything the dev kit reads comes from `.env` in the repo root. Copy it from `.
 - [How `.env` is maintained](#how-env-is-maintained)
 - [Container runtime](#container-runtime)
 - [Licensing](#licensing)
+- [Pointing at a console other than production](#pointing-at-a-console-other-than-production)
 - [Image tags](#image-tags)
 - [Host ports](#host-ports)
 - [Knowledge Base](#knowledge-base)
@@ -53,7 +54,8 @@ bash -c 'source scripts/_runtime.sh; echo "using: $(runtime_detect)"'
 ```
 
 ```bash
-RUNTIME=podman        # docker | podman
+# docker | podman
+RUNTIME=podman
 ```
 
 An explicitly requested runtime that turns out to be unusable is a **hard error**, not a fallback —
@@ -100,17 +102,61 @@ If you already hold a license JWT, skip the whole flow with `./run.sh --license 
 with no surrounding quotes or line breaks: it is validated exactly as given, because it is stored exactly as
 given.
 
+## Pointing at a console other than production
+
+The studio, the installer and `run.sh` each read the console's address from the environment, so you can test
+against a console that serves agent dependencies and add-ons from a branch. Containers cannot reach your host's
+`localhost`, so a console on your machine is `host.docker.internal`, which `docker-compose.yml` maps to the host on
+the studio and the installer (`extra_hosts: host.docker.internal:host-gateway`).
+
+Add these lines to `.env`. Keep each comment on its own line: `run.sh` reads a value up to the end of its line, so a
+comment after a value becomes part of it.
+
+```bash
+# studio: license check-ins and the add-on catalog
+Licensing__ConsoleUrl=https://<console-host>
+# installer: the agent catalog and dependency data
+LICENSE_SERVER_URL=https://<console-host>
+# run.sh itself, on the host: where the trial license is requested
+LICENSE_API_URL=https://<console-host>
+# studio: accept licenses signed by DuploCloud's dev server
+Licensing__TrustDevLicenseServer=true
+```
+
+| Variable | Read by | Effect |
+| --- | --- | --- |
+| `Licensing__ConsoleUrl` | studio | Where the studio checks in for its license and add-on state. Unset means `https://console.duplocloud.com`. |
+| `LICENSE_SERVER_URL` | installer | Where the installer reads the catalog. Defaults to `https://console.duplocloud.com`; an empty value turns the catalog off. |
+| `LICENSE_API_URL` | `run.sh` | Where `run.sh` requests the trial license. Read on the host. |
+| `Licensing__TrustDevLicenseServer` | studio | Trusts the signing key of DuploCloud's dev console, which is embedded in the studio image. Leave it unset against production. |
+
+**A console running on your own machine does not work with a published studio image.** `Licensing__TrustDevLicenseServer`
+trusts only the one key embedded in the studio, DuploCloud's dev console key. A local console signs its licenses
+with its own key, so the studio rejects every license it issues. The installer also refuses a plain `http` catalog.
+To test against a console that is not production, point at DuploCloud's dev console,
+`https://console.dev-secure.duplocloud.net`, with the variables above. This needs no image changes.
+
+A license is tied to the console that issued it, and `run.sh` only requests one when `.env` has none. So after
+adding the lines above, run `./run.sh --reset-license` to get a license from the new console. To go back to
+production, remove the lines and restore your production license with `./run.sh --license <jwt>`: keep the token
+that the first `--reset-license` prints for this.
+
+If you built the studio, UI or installer image yourself, set `STUDIO_TAG`, `UI_TAG` or `INSTALLER_TAG` to your local
+tag. `docker-compose.yml` uses `pull_policy: missing` for those three images, so `docker compose pull` skips a tag that already
+exists locally instead of failing. podman-compose may not honour `pull_policy`, so on podman a tag that exists only
+locally can still fail the pull.
+
 ## Image tags
 
 Pin the published images the stack runs.
 
 | Variable | Default in `.env.example` | Effect |
 | --- | --- | --- |
-| `STUDIO_TAG` | `branch-refs-pull-548-merge-663a7586` | The AI HelpDesk studio image (the platform API). Format is `branch-<sanitized-branch>-<short-sha>`. Pinned to a build that enforces `Licensing:Token` — do not roll it back to a pre-licensing tag. |
-| `AGENT_TAG` | `main-d27e511` | The `claude-code-agent` image that executes provisioning tickets. A `main` build — it carries no extension-specific changes. |
+| `STUDIO_TAG` | `branch-refs-pull-548-merge-663a7586` | The DuploCloud AI studio image (the platform API). Format is `branch-<sanitized-branch>-<short-sha>`. Pinned to a build that enforces `Licensing:Token` — do not roll it back to a pre-licensing tag. |
+| `AGENT_TAG` | `main-d27e511` | The `claude-code-agent` image that executes provisioning tickets. A `main` build — it carries no agent-specific changes. |
 | `UI_TAG` | `2a949c536be71efd4501dd60ca6fdda4f7b4676a` | The Angular portal image. A `duplo-ui` git SHA, pinned to a build that renders the license state. |
 | `XTERM_TAG` | `main-d323e0b` | The in-browser terminal image. |
-| `INSTALLER_TAG` | `main-77bb43ca` | The extension installer image. Its own keys are under [Installing an extension](../README.md#installing-an-extension). |
+| `INSTALLER_TAG` | `main-0f401169` | The agent installer image. Its own keys are under [Installing an agent](../README.md#installing-an-agent). |
 | `STUDIO_PLATFORM` | `linux/amd64` | Docker platform for the studio image. On Apple Silicon the studio image is amd64-only and runs emulated. Leave as-is unless you have an arm64 image. |
 
 `STUDIO_TAG` and `UI_TAG` are required — `run.sh` exits if either is empty:
@@ -170,15 +216,15 @@ Ready and can be browsed from the UI, but each document upload fails.
 
 ## Build and deploy target
 
-Where `/duplo-extension` and everything in `scripts/` builds and deploys to. Resolved by
+Where `/duplo-agent` and everything in `scripts/` builds and deploys to. Resolved by
 `scripts/_target.sh`.
 
 | Variable | Default | Effect |
 | --- | --- | --- |
 | `DUPLO_TARGET` | `local` | `local` uses this dev-kit stack at `localhost:$STUDIO_PORT`, authenticated with `DUPLO_ADMIN_TOKEN`. `remote` targets an existing DuploCloud platform. |
-| `DUPLO_HOST` | *(empty)* | **Remote only, required.** The AI HelpDesk studio base URL — the host serving `/v1/aiservicedesk`. Use https, with no trailing path. |
+| `DUPLO_HOST` | *(empty)* | **Remote only, required.** The DuploCloud AI studio base URL — the host serving `/v1/aiservicedesk`. Use https, with no trailing path. |
 | `DUPLO_TOKEN` | *(empty)* | **Remote only, required.** An Administrator bearer token for that platform. |
-| `DUPLO_WORKSPACE_ID` | *(empty)* | Remote only. The workspace to author against. If blank, `/duplo-extension` lists the remote's workspaces and asks. |
+| `DUPLO_WORKSPACE_ID` | *(empty)* | Remote only. The workspace to author against. If blank, `/duplo-agent` lists the remote's workspaces and asks. |
 
 With `DUPLO_TARGET=remote`, a missing value fails fast:
 
@@ -203,10 +249,11 @@ Managed by `./run.sh` — leave them blank in a fresh `.env` and let it prompt.
 | `Authentication__FrontendBaseUrl` | Defaults to `http://localhost:$UI_PORT`. |
 | `Authentication__JwtSharedSecret` | Generated once (`openssl rand -hex 32`). Regenerated only on `--reset`. |
 | `Encryption__MasterKey` | Generated once (`openssl rand -base64 96`). Regenerated only on `--reset`. |
-| `MONGO_ROOT_PASSWORD` | Mongo's root password, generated once (`openssl rand -hex 32`). Mongo applies it only when it initialises an empty data volume, so it is regenerated only on `--reset`, and a run that would generate one over an existing volume stops and says so. |
+| `MONGO_ROOT_PASSWORD` | Mongo's root password, generated once (`openssl rand -hex 32`) and regenerated only on `--reset`. Mongo applies it only when it initialises an empty data volume, so over a volume from before the key existed `run.sh` rotates the root password in place first, holding the new value in `MONGO_ROOT_PASSWORD_PENDING` until the database has taken it. |
 | `Agent__ApiAuthToken` | Generated once (`openssl rand -hex 32`). Regenerated only on `--reset`. The studio sends it as a bearer on every call to `claude-code-agent`, which receives it as `CCA_API_AUTH_TOKEN` and returns 401 to any call without it. |
 | `AIStudio__IsMasterDisabled` | `true`. Required for standalone operation with no DuploCloud master. |
-| `AIStudio__DevKitMode` | `true`. Dev-kit only: exposes the per-extension **Clean Database** admin action, which drops one extension's data collections. |
+| `AIStudio__DevKitMode` | `true`. Dev-kit only: exposes the per-agent **Clean Database** admin action, which drops one agent's data collections. |
+| `Extensions__DefaultIds` | Comma-separated manifest ids of the default agents, written on every run from `run.sh`'s `DEVKIT_EXTENSIONS`. The studio marks them as defaults, so the portal still opens the Get Started page while they are the only agents installed. |
 
 ## LLM provider
 
@@ -284,9 +331,9 @@ Written on first run. You should not need to set these by hand.
 | Variable | Effect |
 | --- | --- |
 | `DUPLO_ADMIN_TOKEN` | A never-expiring admin API token, minted by logging in as the admin user. Every script uses it when `DUPLO_TARGET=local`. |
-| `EXTENSION_DEV_WORKSPACE_ID` | The auto-created `extension-dev` workspace. |
-| `EXTENSION_DEV_PERMSET_ID` | The `extension-dev-access` permission set granting that workspace. |
-| `EXTENSION_DEV_PERMSETGROUP_ID` | The `extension-dev-group` assigning your admin user to that permission set. |
+| `EXTENSION_DEV_WORKSPACE_ID` | The auto-created `agent-dev` workspace. |
+| `EXTENSION_DEV_PERMSET_ID` | The `agent-dev-access` permission set granting that workspace. |
+| `EXTENSION_DEV_PERMSETGROUP_ID` | The `agent-dev-group` assigning your admin user to that permission set. |
 | `QDRANT_PROVIDER_ID`, `QDRANT_SCOPE_ID`, `QDRANT_COLLECTION_ID` | The `local-qdrant` provider, the `qdrant` scope over it, and the `devkit-docs` collection, all written by `scripts/register-qdrant.sh`. Cleared by `--reset` with the rest of the stack state, because the records they name go with the database. |
 
 The permission set and group exist because the UI's accessible-workspace list is permission-set based with
