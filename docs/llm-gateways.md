@@ -279,9 +279,21 @@ curl https://<bifrost-host>/v1/chat/completions \
   -d '{"model":"bedrock/<model-id>","messages":[{"role":"user","content":"hi"}]}'
 ```
 
+The agent reaches Bifrost through `/anthropic`, not `/v1`, so test that route too. The call above still
+returns `200` when the `/anthropic` ingress rule is missing or mistyped:
+
+```bash
+curl https://<bifrost-host>/anthropic/v1/messages \
+  -H "Authorization: Bearer $VK" -H 'anthropic-version: 2023-06-01' -H 'Content-Type: application/json' \
+  -d '{"model":"bedrock/<model-id>","max_tokens":64,"messages":[{"role":"user","content":"hi"}]}'
+```
+
+The key goes in `Authorization: Bearer`, the same header the agent sends from `ANTHROPIC_AUTH_TOKEN`.
+
 | Test | Expected result |
 | --- | --- |
 | Call with the key | `200`, a reply from the model |
+| Call `/anthropic/v1/messages` with the key | `200`, an Anthropic-format reply (the route the agent uses) |
 | Call without a key | `401` |
 | Key with a model it is not allowed | `403` |
 
