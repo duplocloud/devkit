@@ -1105,6 +1105,7 @@ if [ -z "$MODEL" ]; then
     esac
     printf 'Select LLM provider:\n  1) anthropic (API key)\n  2) bedrock (AWS keys)\n  3) LLM gateway (OpenRouter, Bifrost, LiteLLM, … — any Anthropic-compatible endpoint)\n  4) bedrock via this EC2 instance role — %s @ %s, no keys%s\n  5) Claude Code subscription (your own, via `claude setup-token`)\n' \
       "$AWS_ROLE" "$BEDROCK_REGION" "$IMDS_CAVEAT" >&2
+    gateway_menu_note
     prompt MODEL 'Enter 1, 2, 3, 4 or 5'
   else
     if [ "$BEDROCK_AVAILABLE" = 1 ]; then
@@ -1116,6 +1117,7 @@ if [ -z "$MODEL" ]; then
       echo "    ✗ no usable instance-role Bedrock access${BEDROCK_REASON:+ ($BEDROCK_REASON)}." >&2
     fi
     printf 'Select LLM provider:\n  1) anthropic (API key)\n  2) bedrock (AWS keys)\n  3) LLM gateway (OpenRouter, Bifrost, LiteLLM, … — any Anthropic-compatible endpoint)\n  5) Claude Code subscription (your own, via `claude setup-token`)\n' >&2
+    gateway_menu_note
     prompt MODEL 'Enter 1, 2, 3 or 5'
   fi
 fi
