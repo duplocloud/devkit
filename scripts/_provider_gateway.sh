@@ -71,8 +71,8 @@ provider_gateway_configure() {
     1. the gateway's base URL  — the address your gateway documents for Anthropic-style requests,
                                  e.g. https://openrouter.ai/api. Do not include /v1/messages.
                                  For a gateway running on THIS machine (a local Bifrost, say) use
-                                 http://host.docker.internal:8080, not localhost — the agent runs
-                                 in a container, where localhost is the container itself.
+                                 http://host.docker.internal:8080/anthropic, not localhost — the
+                                 agent runs in a container, where localhost is the container itself.
     2. an access token         — the API key or bearer token the gateway gave you. Just press Enter
                                  if your gateway doesn't require one (a local Bifrost, for instance).
     3. a model name            — exactly as your gateway lists it. OpenRouter uses names like
