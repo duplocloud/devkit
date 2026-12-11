@@ -80,3 +80,25 @@ with a built-in is caught only at review. `frontend.remote.remoteEntry` is `veri
 a standalone step you run yourself after `npm run build` (it is not wired into `build-extension.sh`).
 Skill-callback URLs are **warned** about but not failed: the gate prints a `!` line for any
 `…/environment/<segment>` under `skills/` that isn't namespaced, then continues.
+
+## Legacy opt-out
+An extension that **takes over an existing built-in feature** keeps that feature's customer-facing URLs, REST
+routes and Mongo collections, because live customer data, bookmarks and permission rules already point at them.
+It declares that in `manifest.json`:
+
+```json
+"naming": { "legacy": true, "reason": "Live customer data and routes predate extension naming" }
+```
+
+- It skips only the namespacing rules: the `extensions/` path checks, `extension_` collections, controller and
+  skill-callback routes, and the `extensions/` prefix on `REST_SEGMENT`. An `AdminResourcesController` keeps its
+  pre-agent route but must still sit under `v1/aiservicedesk/admin/data/environment/`.
+- Every structural rule still applies: `REST_SEGMENT` equal to the manifest `restSegment` (for a single top-level
+  resource), the legacy `frontend.menu` key, leftover template identifiers, header
+  actions, `frontend.setup`, route/menu `scope`, menu links that must match one of the agent's own
+  `frontend.routes` paths, `[Authorize]` on plain controllers, and the admin-controller access node and child
+  overrides.
+- `reason` is required; an empty one fails the build. The gate prints it on every build
+  (`naming.legacy: <reason>`), so the exception stays visible in every log.
+- It is not for new extensions. A new extension has no existing names to keep, and its non-namespaced names
+  collide with built-ins at runtime exactly as described above.
