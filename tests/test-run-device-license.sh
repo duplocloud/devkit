@@ -52,7 +52,7 @@ DEVCODE="dc_SECRET_poll_token_0123456789abcdefghijk"
 # The stub license server. $1 = JSON list of [status, body] answers to /api/device/token/, served in order
 # (the last one repeats). Every request is logged to $WORK/requests as "<epoch-float> <path> <body>".
 cat > "$WORK/stub.py" <<'PY'
-import json,sys,time
+import json,os,sys,time
 from http.server import BaseHTTPRequestHandler,HTTPServer
 work=sys.argv[1]; answers=json.load(open(work+"/answers.json")); devcode=sys.argv[2]
 class H(BaseHTTPRequestHandler):
@@ -66,6 +66,10 @@ class H(BaseHTTPRequestHandler):
                       "verification_uri":"http://127.0.0.1/device/",
                       "verification_uri_complete":"http://127.0.0.1/device/?code=KXRD-7MPQ",
                       "expires_in":900,"interval":1}
+            # An older or odd server that sends only the prefilled link: run.sh must still drop the code.
+            if os.path.exists(work+"/complete_only"): del d["verification_uri"]
+        elif self.path=="/api/device/token/" and os.path.exists(work+"/hold"):
+            st,d=400,{"error":"authorization_pending","detail":"waiting"}   # held: stay pending until released
         elif self.path=="/api/device/token/":
             st,d=answers[min(H.n,len(answers)-1)]; H.n+=1
         else: st,d=404,{"detail":"not found"}
@@ -79,7 +83,7 @@ PY
 
 start_stub() { # answers-json
   [ -n "$SPID" ] && { kill "$SPID" 2>/dev/null; wait "$SPID" 2>/dev/null; }
-  rm -f "$WORK/port" "$WORK/requests"; printf '%s' "$1" > "$WORK/answers.json"
+  rm -f "$WORK/port" "$WORK/requests" "$WORK/hold" "$WORK/complete_only" "$WORK/browser"; printf '%s' "$1" > "$WORK/answers.json"
   python3 "$WORK/stub.py" "$WORK" "$DEVCODE" & SPID=$!
   for _ in $(seq 1 50); do [ -s "$WORK/port" ] && break; sleep 0.1; done
   PORT="$(cat "$WORK/port")"
@@ -116,10 +120,15 @@ if printf '%s' "$out" | grep -qx 'rc=0' && grep -qxF "Licensing__Token=$LICENSE"
 t "polled three times, with the dev kit's User-Agent"
 if [ "$(token_polls)" = 3 ] && grep -q ' /api/device/code/ duplo-ai-extension-devkit run.sh ' "$WORK/requests"; then ok
 else bad "requests=$(cat "$WORK/requests")"; fi
-t "prints the page to open and the code to confirm"
-if printf '%s' "$out" | grep -qF '==> To get your DuploCloud license, open:' \
-   && printf '%s' "$out" | grep -qF "      http://127.0.0.1/device/?code=KXRD-7MPQ" \
-   && printf '%s' "$out" | grep -qF '    and confirm the code KXRD-7MPQ'; then ok; else bad "out=$out"; fi
+t "prints the one-time code, then the page to open it on"
+if printf '%s' "$out" | grep -qxF '    First copy your one-time code: KXRD-7MPQ' \
+   && printf '%s' "$out" | grep -qxF '    Then open http://127.0.0.1/device/ in a browser and enter it.' \
+   && [ "$(printf '%s' "$out" | grep -nF 'one-time code' | cut -d: -f1)" -lt "$(printf '%s' "$out" | grep -nF 'Then open' | cut -d: -f1)" ]
+then ok; else bad "out=$out"; fi
+t "the URL never carries the code"
+if ! printf '%s' "$out" | grep -qF '?code='; then ok; else bad "out=$out"; fi
+t "no terminal → no \"Press Enter\" prompt"
+if ! printf '%s' "$out" | grep -qF 'Press Enter'; then ok; else bad "out=$out"; fi
 t "LICENSE_TRIAL_UUID, LICENSE_RECOVERY_UUID and LICENSE_REQUEST_EMAIL lines are removed from .env"
 if ! grep -qE '^(LICENSE_TRIAL_UUID|LICENSE_RECOVERY_UUID|LICENSE_REQUEST_EMAIL)=' "$WORK/.env"; then ok; else bad "$(cat "$WORK/.env")"; fi
 t "the device code never reaches .env, stdout or stderr"
@@ -292,6 +301,101 @@ else bad "out=$out stderr=$(cat "$ERRF")"; fi
 
 t "run.sh no longer prompts for an admin email"
 if ! grep -q "'Admin email'" run.sh; then ok; else bad "an 'Admin email' prompt is still in run.sh"; fi
+
+# ── the Enter-to-open prompt (a real terminal, through a pty) ─────────────────
+# A stub "browser" records each URL it is asked to open; run.sh finds it through $BROWSER.
+printf '#!/bin/sh\nprintf "%%s\\n" "$1" >> "%s/browser"\n' "$WORK" > "$WORK/browser.sh"; chmod +x "$WORK/browser.sh"
+cat > "$WORK/block.sh" <<'SH'
+set -euo pipefail
+cd "$WORK"; ENV=.env
+NONINTERACTIVE="${NONINTERACTIVE:-0}"; F_LICENSE=""; F_EMAIL=""; RESET=0; RUNTIME=""
+eval "$FUNCS"; eval "$HELPERS"; eval "$BLOCK"
+echo "EMAIL=$EMAIL"
+SH
+# Runs block.sh with stdin and stdout on a pty. mode "enter": wait for the prompt, let at least two polls go
+# by, report whether a browser opened before Enter, press Enter, then release the held approval. mode "plain":
+# just run to the end. Prints the terminal output (\r stripped), BEFORE_ENTER=… (enter mode) and rc=….
+cat > "$WORK/ttydrive.py" <<'PY'
+import os,pty,select,subprocess,sys,time
+work,mode,errf=sys.argv[1],sys.argv[2],sys.argv[3]
+m,s=pty.openpty()
+p=subprocess.Popen(["bash",work+"/block.sh"],stdin=s,stdout=s,stderr=open(errf,"w"),env=os.environ)
+os.close(s); out=b""
+def pump(t):
+    global out
+    r,_,_=select.select([m],[],[],t)
+    if r:
+        try: out+=os.read(m,4096)
+        except OSError: pass
+def until(cond,secs):
+    end=time.time()+secs
+    while time.time()<end and not cond(): pump(0.1)
+    return cond()
+polls=lambda: sum(" /api/device/token/ " in l for l in open(work+"/requests")) if os.path.exists(work+"/requests") else 0
+before=""
+if mode=="enter":
+    until(lambda: b"Press Enter" in out,15); until(lambda: polls()>=2,15)
+    before="yes" if os.path.exists(work+"/browser") else "no"
+    os.write(m,b"\n"); until(lambda: os.path.exists(work+"/browser"),10)
+    try: os.remove(work+"/hold")
+    except FileNotFoundError: pass
+until(lambda: p.poll() is not None,30)
+pump(0.3)
+if p.poll() is None: p.kill()
+sys.stdout.write(out.decode("utf-8","replace").replace("\r",""))
+if before: print("BEFORE_ENTER="+before)
+print("rc=%s"%p.wait())
+PY
+run_tty() { # mode envfile-contents [VAR=value …]
+  local mode="$1" envc="$2"; shift 2
+  printf '%s\n' "$envc" > "$WORK/.env"
+  env -u WAYLAND_DISPLAY "$@" WORK="$WORK" HELPERS="$HELPERS" BLOCK="$BLOCK" FUNCS="$FUNCS" BROWSER="$WORK/browser.sh" \
+    python3 -I "$WORK/ttydrive.py" "$WORK" "$mode" "$ERRF"
+}
+
+start_stub "$APPROVED"; : > "$WORK/hold"
+out="$(run_tty enter "$(envfile)" DISPLAY=:99)"
+t "terminal + browser → \"Press Enter to open <url> in your browser\" after the code, URL without the code"
+if printf '%s' "$out" | grep -qxF '    First copy your one-time code: KXRD-7MPQ' \
+   && printf '%s' "$out" | grep -qF '    Press Enter to open http://127.0.0.1/device/ in your browser...' \
+   && ! printf '%s' "$out" | grep -qF '?code='; then ok; else bad "out=$out stderr=$(cat "$ERRF")"; fi
+t "nothing opens before Enter, and polling goes on while the prompt waits"
+if printf '%s' "$out" | grep -qx 'BEFORE_ENTER=no' && [ "$(token_polls)" -ge 3 ]; then ok
+else bad "out=$out polls=$(token_polls)"; fi
+t "Enter opens the bare page (no ?code=) exactly once, and the license still arrives"
+if [ "$(cat "$WORK/browser" 2>/dev/null)" = "http://127.0.0.1/device/" ] && printf '%s' "$out" | grep -qx 'rc=0' \
+   && grep -qxF "Licensing__Token=$LICENSE" "$WORK/.env"; then ok
+else bad "browser=$(cat "$WORK/browser" 2>/dev/null) out=$out stderr=$(cat "$ERRF")"; fi
+
+start_stub "$APPROVED"
+out="$(run_tty plain "$(envfile)" DISPLAY=:99 NONINTERACTIVE=1)"
+t "-y on a terminal with a browser → no prompt, no browser, just the URL and the code"
+if printf '%s' "$out" | grep -qx 'rc=0' && ! printf '%s' "$out" | grep -qF 'Press Enter' && [ ! -e "$WORK/browser" ] \
+   && printf '%s' "$out" | grep -qxF '    First copy your one-time code: KXRD-7MPQ' \
+   && printf '%s' "$out" | grep -qxF '    Then open http://127.0.0.1/device/ in a browser and enter it.'; then ok
+else bad "out=$out browser=$(cat "$WORK/browser" 2>/dev/null) stderr=$(cat "$ERRF")"; fi
+
+start_stub "$APPROVED"
+out="$(run_tty plain "$(envfile)" -u DISPLAY)"
+t "a terminal with no display (SSH, a cloud VM) → no prompt, no browser, just the URL and the code"
+if printf '%s' "$out" | grep -qx 'rc=0' && ! printf '%s' "$out" | grep -qF 'Press Enter' && [ ! -e "$WORK/browser" ] \
+   && printf '%s' "$out" | grep -qxF '    Then open http://127.0.0.1/device/ in a browser and enter it.'; then ok
+else bad "out=$out stderr=$(cat "$ERRF")"; fi
+
+# ── a server that only sends the prefilled link ───────────────────────────────
+start_stub "$APPROVED"; : > "$WORK/complete_only"
+out="$(run_block "$(envfile)")"
+t "only verification_uri_complete from the server → the code is still stripped from the URL"
+if printf '%s' "$out" | grep -qx 'rc=0' && printf '%s' "$out" | grep -qxF '    Then open http://127.0.0.1/device/ in a browser and enter it.' \
+   && ! printf '%s' "$out" | grep -qF '?code='; then ok; else bad "out=$out stderr=$(cat "$ERRF")"; fi
+
+# ── the console's refusal text is printed as sent ─────────────────────────────
+DETAIL='Your company already has a DuploCloud license for this address. To add a seat, open My Licenses in the DuploCloud console or write to sales@duplocloud.com — we answer within one business day, and we can move an existing license to a new address, extend a trial, or set up a team plan that covers every engineer who builds agents on the dev kit. If you think this refusal is a mistake, reply to the email we sent when the license was first issued and include the one-time code you were shown.'
+start_stub "[[400,{\"error\":\"access_denied\",\"detail\":\"$DETAIL\"}]]"
+out="$(run_block "$(envfile)")"
+t "access_denied → the console's detail is printed in full, unchanged, and nothing else follows"
+if printf '%s' "$out" | grep -qx 'rc=1' && [ "$(cat "$ERRF")" = "  ✖ $DETAIL" ]; then ok
+else bad "stderr=$(cat "$ERRF")"; fi
 
 echo; echo "$PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

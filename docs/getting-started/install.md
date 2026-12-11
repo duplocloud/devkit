@@ -95,17 +95,20 @@ pulls from the official dev-kit URL, whatever you re-point your remote to in the
 Setup requires a **verified email address** — work or personal. `./run.sh` gets your license through a
 browser sign-in, and **the run blocks here until you finish it** — then it continues on its own.
 
-1. Watch for this. The run opens the page for you when it can; otherwise (over SSH, in a devcontainer, on
-   EC2) copy the URL into a browser on any machine:
+1. Watch for this. Note the one-time code, then press Enter to open the page:
 
    ```
-   ==> To get your DuploCloud license, open:
-         https://console.duplocloud.com/device/?code=KXRD-7MPQ
-       and confirm the code KXRD-7MPQ
+   ==> To get your DuploCloud license, sign in from a browser.
+       First copy your one-time code: KXRD-7MPQ
+       Press Enter to open https://console.duplocloud.com/device/ in your browser...
        waiting....
    ```
 
-2. On the page, check that the code matches the one in your terminal and enter the address from
+   Over SSH, in a devcontainer, on EC2 or with `-y` there is no Enter prompt; the run prints
+   `Then open https://console.duplocloud.com/device/ in a browser and enter it.` instead. Open that URL in a
+   browser on any machine.
+
+2. On the page, type the code from your terminal and enter the address from
    [0.4](prerequisites.md#04-an-email-address-you-can-read). DuploCloud emails it a 6-digit code; enter that
    too. Leave the terminal alone — it is polling, and picks the result up by itself:
 

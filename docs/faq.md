@@ -45,9 +45,9 @@ address you can receive mail at**, because the stack is licensed. On an EC2 inst
 
 ### Do I need a license key, and where does it come from?
 
-Yes, and `./run.sh` gets it for you. On first run it prints a URL and a short code; you confirm the code and
-your email address in a browser (proving the address with a code DuploCloud emails you), and the run writes
-the license JWT into `.env` as `Licensing__Token`; the studio reads it from there. Use an address you can read
+Yes, and `./run.sh` gets it for you. On first run it prints a one-time code and the page to enter it on
+(press Enter and it opens the page); you type the code and confirm your email address in a browser
+(proving the address with a code DuploCloud emails you), and the run writes the license JWT into `.env` as `Licensing__Token`; the studio reads it from there. Use an address you can read
 right now — work or personal is fine, but privacy-relay and disposable domains are rejected — and expect one
 interactive moment on a first install. The address you confirm becomes your admin login.
 

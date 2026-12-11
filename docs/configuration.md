@@ -72,8 +72,10 @@ install-time requirements, including the podman-specific setup on Apple Silicon.
 ## Licensing
 
 The dev kit is licensed, and the studio will not serve without a license. `run.sh` gets one on first run
-through **device sign-in**, the way `gh auth login` works: it prints a URL and a short code (and opens the
-page in your browser when it can), you confirm that code and your email address on the page, prove the
+through **device sign-in**, the way `gh auth login` works: it prints a one-time code, then offers to open
+`https://console.duplocloud.com/device/` when you press Enter (it keeps polling while it waits, and with no
+terminal or browser it just prints the URL). The URL never carries the code: you type it on the page, so a link
+someone else sends you can't slip you their code. You confirm your email address on the page, prove the
 address with a 6-digit code DuploCloud emails you, and the run picks the license up on its own and writes it
 to `Licensing__Token`. A code lasts 15 minutes; when it expires, an interactive run offers a fresh one.
 
@@ -85,8 +87,8 @@ license's wins and `run.sh` says so, except on a studio that is already set up f
 the run stores nothing and stops, since switching the studio's admin needs `--reset` (see
 [troubleshooting](troubleshooting.md#my-license-is-for-a-different-address-than-my-studio)). A license already
 saved in `.env` never switches the admin; a mismatch there is only warned about.
-`--email` is still accepted but ignored. A non-interactive (`-y`) first run with no license still waits for the
-browser step, up to the code's lifetime (about 15 minutes); pass `--license <jwt>` to skip it.
+`--email` is still accepted but ignored. A non-interactive (`-y`) first run with no license never waits for Enter: it prints the
+code and URL and waits for the browser step, up to the code's lifetime (about 15 minutes); pass `--license <jwt>` to skip it.
 
 Use an address you can receive mail at — work or personal is fine, but the license server rejects
 privacy-relay and disposable domains — and note that it issues exactly

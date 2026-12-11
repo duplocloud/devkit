@@ -323,19 +323,21 @@ the details.
 ### The run is waiting for me to confirm a code
 
 ```
-==> To get your DuploCloud license, open:
-      https://console.duplocloud.com/device/?code=KXRD-7MPQ
-    and confirm the code KXRD-7MPQ
+==> To get your DuploCloud license, sign in from a browser.
+    First copy your one-time code: KXRD-7MPQ
+    Press Enter to open https://console.duplocloud.com/device/ in your browser...
     waiting.....
 ```
 
-Expected. Open that page (the run opens it for you when it can), check that the code it shows matches the
-one in your terminal, and enter your email address. DuploCloud emails you a 6-digit code to prove the address
+Expected. Press Enter to open the page (or open it yourself), type the code from your terminal, and enter your
+email address. The run keeps polling while it waits for Enter, so you can also open the page on another
+machine without pressing anything. DuploCloud emails you a 6-digit code to prove the address
 is yours; enter it on the page and the run continues on its own. The address you confirm becomes your admin
 login.
 
-No browser opened? That is normal over SSH, in a devcontainer or on EC2: copy the URL into a browser on any
-machine. The code is tied to this run, not to the machine you confirm it on.
+No "Press Enter" line? Over SSH, in a devcontainer, on EC2, in CI or with `-y` there is no browser to open, so
+the run prints `Then open https://console.duplocloud.com/device/ in a browser and enter it.` instead: open it
+in a browser on any machine. The code is tied to this run, not to the machine you confirm it on.
 
 ### The code expired
 
@@ -354,7 +356,8 @@ waited — a proxy, VPN or an outage. Re-run once you can reach `https://console
 
 ### The sign-in was refused
 
-The run prints the reason the server gave and exits. A refusal on the page, or an address whose company
+The run prints the console's message exactly as it sent it (it says what to do next, such as writing to
+sales@duplocloud.com or opening My Licenses) and exits. A refusal on the page, or an address whose company
 requires another sign-in method, both end here. Re-run `./run.sh` to start again, or, if you already hold the
 license JWT, skip the browser with `./run.sh --license <jwt>`.
 

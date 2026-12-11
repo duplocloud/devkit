@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Interactive, idempotent setup + start for the DuploCloud Agent Dev Kit.
 #
-#   ./run.sh                       first run gets your license through device sign-in: it prints a URL and a
-#                                  short code (and opens the page when it can). Confirm the code and your email
+#   ./run.sh                       first run gets your license through device sign-in: it prints a one-time
+#                                  code, then the page to enter it on (Press Enter opens it when there's a
+#                                  browser). Enter the code and confirm your email
 #                                  in the browser and the license is picked up automatically; the email you
 #                                  confirm becomes your admin login. Then it prompts
 #                                  for password/LLM provider and starts everything; later runs are
@@ -23,7 +24,8 @@
 #                                  claim becomes the admin login.
 #   ./run.sh --license <jwt> --password 'pw' --model anthropic --anthropic-key sk-...   non-interactive.
 #                                  With -y and no license, a first run still needs the browser step: it prints
-#                                  the URL and code and waits up to the code's lifetime (about 15 minutes).
+#                                  the code and URL (no Enter prompt, no browser) and waits up to the code's
+#                                  lifetime (about 15 minutes).
 #                                  (--email is still accepted but ignored: the admin email comes from the license.)
 #   ./run.sh --model bedrock --aws-access-key-id AKIA... --aws-secret-access-key ... [--aws-session-token ...] [--aws-region us-west-2]
 #   ./run.sh --model bedrock-instance-role [--aws-region us-east-1]   Bedrock via this EC2 instance's IAM role (no keys).
@@ -406,7 +408,9 @@ try:
     with urllib.request.urlopen(req,timeout=20) as r: d=json.loads(r.read() or b"{}")
     if not isinstance(d,dict): d={}
     dc=str(d.get("device_code") or ""); uc=str(d.get("user_code") or "")
-    url=str(d.get("verification_uri_complete") or d.get("verification_uri") or "")
+    # The page to open, never the prefilled ?code= link: the person types the code from this terminal, so a
+    # link someone else sends them can't carry a code for them to approve. Any query or fragment is dropped.
+    url=re.split(r"[?#]",str(d.get("verification_uri") or d.get("verification_uri_complete") or ""),maxsplit=1)[0]
     if (re.match(r"^[A-Za-z0-9_-]{16,256}\Z",dc) and re.match(r"^[A-Za-z0-9-]{4,20}\Z",uc)
             and url.lower().startswith(("http://","https://"))):
         out("OK",dc,uc,url,num(d.get("expires_in"),900,10,3600),num(d.get("interval"),5,1,60))
@@ -458,7 +462,9 @@ except urllib.error.HTTPError as e:                    # must stay first — HTT
     if e.code==429 or e.code>=500: out("ERR","DuploCloud returned HTTP %s"%e.code); raise SystemExit(0)
     if not isinstance(d,dict):
         out("FAIL","DuploCloud returned HTTP %s (not a DuploCloud reply — a proxy or firewall?)"%e.code); raise SystemExit(0)
-    err=str(d.get("error") or ""); detail=clean(d.get("detail") or "")[:400]
+    # The console writes these messages for the person (they name sales@duplocloud.com or My Licenses), so
+    # they are shown as sent; the cap only stops a runaway body.
+    err=str(d.get("error") or ""); detail=clean(d.get("detail") or "")[:4000]
     if   err=="authorization_pending": out("PENDING","")
     elif err=="slow_down":     out("SLOW","")
     elif err=="expired_token": out("EXPIRED",detail or "the code expired")
@@ -470,33 +476,50 @@ except Exception as e:                                 # we got a reply but coul
     out("ERR","DuploCloud at %s returned a response we couldn't read (%s)"%(base,e))
 PY
 }
-# Open $1 in a browser when there is a person at a terminal with a display to see it. Best effort and silent:
-# the URL is printed either way, so a box with no browser (SSH, a devcontainer, EC2) just copies it.
-open_browser() { # url
-  [ -t 0 ] && [ -t 1 ] || return 0
+# The command that opens a URL in a browser this machine can show, or nothing (and status 1) when there is
+# no display (SSH, a devcontainer, a cloud VM, CI). It is called inside $(…), where stdout is never a
+# terminal, so whether a person is at a terminal is the caller's check (can_open_browser).
+browser_cmd() {
   local os; os="$(uname -s 2>/dev/null || true)"
   local wsl=0; grep -qi microsoft /proc/version 2>/dev/null && wsl=1
-  [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ] || [ "$os" = Darwin ] || [ "$wsl" = 1 ] || return 0
+  [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ] || [ "$os" = Darwin ] || [ "$wsl" = 1 ] || return 1
   local c
   # `open` only on macOS: on Linux the same name is usually openvt.
   for c in "${BROWSER:-}" "$([ "$os" = Darwin ] && echo open)" "$([ "$wsl" = 1 ] && echo wslview)" xdg-open; do
     [ -n "$c" ] && command -v "$c" >/dev/null 2>&1 || continue
-    ( "$c" "$1" >/dev/null 2>&1 & ) 2>/dev/null
-    return 0
+    printf '%s' "$c"; return 0
   done
+  return 1
+}
+# True when a person is at this terminal (stdin and stdout) and a browser can be opened for them.
+can_open_browser() { [ -t 0 ] && [ -t 1 ] && browser_cmd >/dev/null; }
+# Open $1 with browser_cmd. Best effort and silent: the URL is on screen either way.
+open_browser() { # url
+  local c; c="$(browser_cmd)" || return 0
+  ( "$c" "$1" >/dev/null 2>&1 & ) 2>/dev/null
   return 0
 }
 # Poll until the browser step is done. On success sets DEVICE_LIC and DEVICE_EMAIL and returns 0. Returns 1
 # when the code expired (the server said so, or the wait ran out); exits on a refusal or any other 4xx.
 # The wait follows the server's expires_in; LICENSE_WAIT_SECS overrides it (only to exercise the timeout).
+# With a URL in $4 (the "Press Enter to open" prompt is on screen) the pause between polls listens for Enter
+# instead of sleeping, so polling never stops while the prompt waits; Enter opens $4 once. The read is
+# silent (-s) so the Enter doesn't break the "waiting..." line.
 DEVICE_LIC=""; DEVICE_EMAIL=""
-license_device_wait() { # device-code expires_in interval
-  local dc="$1" iv="$3" deadline resp kind msg last="" waited=0
+license_device_wait() { # device-code expires_in interval [url-to-open-on-Enter]
+  local dc="$1" iv="$3" open_url="${4-}" deadline resp kind msg last="" waited=0 rc _line
   deadline=$(( $(date +%s) + ${LICENSE_WAIT_SECS:-$2} ))
   while [ "$(date +%s)" -lt "$deadline" ]; do
     if [ "$waited" = 0 ]; then waited=1; printf '    waiting'; fi
     printf '.'
-    sleep "$iv"
+    if [ -n "$open_url" ]; then
+      rc=0; read -rs -t "$iv" _line || rc=$?
+      if [ "$rc" = 0 ]; then open_browser "$open_url"; open_url=""; sleep "$iv"   # Enter: open, keep the pace
+      elif [ "$rc" -le 128 ]; then open_url=""; sleep "$iv"                       # EOF: stop listening
+      fi                                                                          # >128: timed out = the pause
+    else
+      sleep "$iv"
+    fi
     resp="$(license_device_poll "$dc" "$LICENSE_API" || true)"
     kind="$(printf '%s' "$resp" | cut -f1)"; msg="$(printf '%s' "$resp" | cut -f2)"
     case "$kind" in
@@ -530,11 +553,18 @@ license_device_sign_in() {
     fi
     dc="$(printf '%s' "$resp" | cut -f2)"; uc="$(printf '%s' "$resp" | cut -f3)"; url="$(printf '%s' "$resp" | cut -f4)"
     exp="$(printf '%s' "$resp" | cut -f5)"; iv="$(printf '%s' "$resp" | cut -f6)"
-    echo "==> To get your DuploCloud license, open:"
-    echo "      $url"
-    echo "    and confirm the code $uc"
-    open_browser "$url"
-    license_device_wait "$dc" "$exp" "$iv" && return 0
+    # Shown the way `gh auth login` does it: the code first, then the page. The URL never carries the code;
+    # the person types it from here. Enter opens the page only when someone is at a terminal with a browser
+    # and -y wasn't passed; otherwise (CI, SSH, a cloud VM) the URL is just printed.
+    echo "==> To get your DuploCloud license, sign in from a browser."
+    echo "    First copy your one-time code: $uc"
+    if [ "$NONINTERACTIVE" != 1 ] && can_open_browser; then
+      echo "    Press Enter to open $url in your browser..."
+      license_device_wait "$dc" "$exp" "$iv" "$url" && return 0
+    else
+      echo "    Then open $url in a browser and enter it."
+      license_device_wait "$dc" "$exp" "$iv" && return 0
+    fi
     echo "  ✖ The code expired before it was confirmed." >&2
     if [ "$NONINTERACTIVE" != 1 ] && [ -t 0 ]; then
       again=""
