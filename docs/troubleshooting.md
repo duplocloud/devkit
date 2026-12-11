@@ -316,76 +316,85 @@ hit — with the verbatim error string.
 ## Licensing
 
 The one rule behind every entry below: DuploCloud issues **exactly one license per email address**, and it
-is never re-issued. So nothing here asks you to try a different address, and `run.sh` never throws a license
-away — it saves the request id in `.env` and re-fetches. See
-[configuration.md § Licensing](configuration.md#licensing) for the variables.
+is never re-issued. Signing in again with the same address hands back that same license, so a lost token
+costs a browser step, never the address. See [configuration.md § Licensing](configuration.md#licensing) for
+the details.
 
-### The run is waiting for a verification link
-
-```
-==> Check your email: you@yourcompany.com has to be verified before this run can continue.
-    waiting......
-```
-
-Expected. Click the link DuploCloud emailed that address and the run continues on its own. If it gives up:
+### The run is waiting for me to confirm a code
 
 ```
-  ✖ Timed out after 2 minute(s) waiting for you@yourcompany.com to be verified.
+==> To get your DuploCloud license, sign in from a browser.
+    First copy your one-time code: KXRD-7MPQ
+    Press Enter to open https://console.duplocloud.com/device/ in your browser...
+    waiting.....
 ```
 
-Nothing is lost. Click the link whenever it arrives, then re-run `./run.sh` — it resumes from the request id
-saved as `LICENSE_TRIAL_UUID` and no second email is sent. Check spam before assuming the email is missing.
+Expected. Press Enter to open the page (or open it yourself), type the code from your terminal, and enter your
+email address. The run keeps polling while it waits for Enter, so you can also open the page on another
+machine without pressing anything. DuploCloud emails you a 6-digit code to prove the address
+is yours; enter it on the page and the run continues on its own. The address you confirm becomes your admin
+login.
 
-### The verification email never arrives (I mistyped my address)
+No "Press Enter" line? Over SSH, in a devcontainer, on EC2, in CI or with `-y` there is no browser to open, so
+the run prints `Then open https://console.duplocloud.com/device/ in a browser and enter it.` instead: open it
+in a browser on any machine. The code is tied to this run, not to the machine you confirm it on.
 
-Waiting won't help: the link went to an address you can't read. Re-run with the address you meant.
-
-```
-./run.sh --email you@yourcompany.com
-==> Admin email changed (was you@yourcomapny.com, now you@yourcompany.com).
-    Discarding the pending license request for you@yourcomapny.com — it can only ever verify that address.
-==> Verifying your email address you@yourcompany.com…
-```
-
-`run.sh` stores the address a request was made for as `LICENSE_REQUEST_EMAIL`, next to the id itself. Give it a
-different admin email and the stale id is dropped instead of polled, so a new request goes to the corrected
-address. Nothing is given up — the typo'd request never had a license attached, and the one-trial-per-address
-rule applies per address, so the address you actually own still has its trial. You don't need
-`--reset-license` for this.
-
-A different wording means the server, not you, was the holdup:
+### The code expired
 
 ```
-  ✖ Gave up after 2 minute(s) — https://console.duplocloud.com never answered.
+  ✖ The code expired before it was confirmed.
+The code expired. Start again? [Y/n]:
 ```
 
-That is a reachability problem — proxy, VPN, or an outage. Re-run once you can reach that URL; no email is
-involved. (It is `https://console.duplocloud.com` unless you set `LICENSE_API_URL` in `.env` to override it.)
+A code lasts 15 minutes. Answer `Y` (or press Enter) for a fresh one. Without a terminal (`-y`, CI) the run
+exits instead and says to `run ./run.sh again`, which starts over with a new code. Nothing was issued, so
+nothing is lost.
 
-### My address is already registered
+If the run instead ends with a `(last response: …)` line, it could not reach the license server while it
+waited — a proxy, VPN or an outage. Re-run once you can reach `https://console.duplocloud.com` (or the
+`LICENSE_API_URL` you set in `.env`).
+
+### The sign-in was refused
+
+The run prints the console's message exactly as it sent it (it says what to do next, such as writing to
+sales@duplocloud.com or opening My Licenses) and exits. A refusal on the page, or an address whose company
+requires another sign-in method, both end here. Re-run `./run.sh` to start again, or, if you already hold the
+license JWT, skip the browser with `./run.sh --license <jwt>`.
+
+### My license is for a different address than my studio
 
 ```
-==> you@yourcompany.com is already registered — recovering your existing license.
+==> Your license is for you@yourcompany.com, but this studio was set up for old@example.com. Nothing was changed.
+    Either:
+      ./run.sh --reset          recreate the studio's admin as you@yourcompany.com (you confirm it in the browser
+                                again; agents and data in the studio are wiped), or
+      ./run.sh --reset-license  sign in again and confirm old@example.com in the browser, to keep
+                                this studio as it is.
 ```
 
-Also expected, and not an error: a re-clone, a `--reset-license`, or a blanked `Licensing__Token` all land
-here. The server emails you a confirmation link, and clicking it releases the **same** license to this dev
-kit. Nothing is re-issued and the expiry does not change.
+The admin login is the license's email, because the studio enforces it. A studio that is already set up has
+its admin user, `DUPLO_ADMIN_TOKEN` and workspace permissions under the old address, so `run.sh` won't switch
+it: it stores nothing (the new license is not saved, and the admin email is left alone) and stops. Pick one of
+the two commands; signing in again hands back the same license, so nothing is lost. You get here by signing in
+with another address after `--reset-license` or a blanked `Licensing__Token`.
 
-If the link lapses before you click it:
+Passing `--license <jwt>` for another address stops the same way, but names different ways out, because the
+studio's old license is still in `.env` (plain `--reset` would reuse it and bring the old admin back):
 
 ```
-  ✖ the confirmation link expired before it was clicked
-    Re-run ./run.sh and DuploCloud will email you a fresh link.
+      ./run.sh --reset --license <jwt>  recreate the studio's admin as you@yourcompany.com with this license
+                                        (agents and data in the studio are wiped), or
+      ./run.sh (without --license)      keep this studio as it is; its admin stays old@example.com.
 ```
 
-If you already hold the JWT, skip the round trip entirely with `./run.sh --license <jwt>`.
+Before the stack has been set up, the switch just happens, with one line:
 
-### The license server rejected my email
+```
+==> Admin email is now you@yourcompany.com (from your license; was old@example.com).
+```
 
-Work and personal addresses are both accepted; privacy-relay and disposable domains are not. Re-run with a
-different address — `./run.sh --email you@example.com`. A rejected address is not spent, so this is safe to
-correct.
+After `--reset` there is no line: `--reset` has already blanked the old admin email, so the license's address
+simply becomes the admin login.
 
 ### The license is for the wrong address
 
@@ -393,8 +402,19 @@ correct.
     ⚠ this license was issued to someone@elsewhere.com, not you@yourcompany.com — the studio enforces the license's email claim.
 ```
 
-A warning, not a failure — but the stack will not authorize. Either sign in as the licensed address
-(`Authentication__LocalAdminEmail`) or get a license for the one you are using.
+A warning, not a failure: the license saved in `.env` is for another address than the saved admin, which an
+install from before the admin email came from the license can have. `run.sh` changes nothing, but the studio
+will not authorize. Either `./run.sh --reset` (the studio's admin becomes the license's address; agents and
+data in the studio are wiped), or `./run.sh --reset-license` and sign in with the admin's address.
+
+### `--email` is ignored
+
+```
+--email is no longer needed: your admin email comes from the browser step.
+```
+
+Drop the flag from your scripts. The admin email is the one you confirm in the browser (or the email in a
+`--license` token).
 
 ### `Licensing__Token` is not a readable JWT
 
@@ -404,7 +424,7 @@ A warning, not a failure — but the stack will not authorize. Either sign in as
 
 Usually a paste that picked up quotes or a line break. The token is validated exactly as given, because it is
 stored exactly as given: pass the bare three-segment string. If you no longer have it, blank the
-`Licensing__Token` line and re-run — the saved ids pull the same license back down.
+`Licensing__Token` line and re-run: signing in again with the same address brings the same license back.
 
 ### The license expired
 
@@ -421,9 +441,9 @@ see [SUPPORT.md](../SUPPORT.md); re-running the script cannot produce a second l
   ✖ --reset-license blanks Licensing__Token, and this run can't prompt you to paste it back (--non-interactive was passed).
 ```
 
-Deliberate: unattended, there would be nobody to click the recovery link. Save the JWT it printed and pass it
-back with `--license <jwt>`, or drop `-y` and run from a terminal. If you only meant to wipe the DB, plain
-`--reset` keeps the license.
+Deliberate: unattended, there would be nobody to do the browser step that gets the license back. Save the JWT
+it printed and pass it back with `--license <jwt>`, or drop `-y` and run from a terminal. If you only meant to
+wipe the DB, plain `--reset` keeps the license.
 
 ---
 

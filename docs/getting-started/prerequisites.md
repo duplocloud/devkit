@@ -138,14 +138,12 @@ prompt. Precedence when more than one is set is
 
 ## 0.4 An email address you can read
 
-Setup requires a **verified email address**. `./run.sh` asks for one, DuploCloud emails you a
-verification link, and the run waits for you to click it before carrying on. So:
+Setup requires a **verified email address**. `./run.sh` shows you a page to open, you enter your address
+there, DuploCloud emails you a 6-digit code to prove it, and the run waits until you enter it. So:
 
-- **Use an address you can read right now.** The install blocks until that email arrives and you click
-  the link.
-- **Work or personal is fine.** Privacy-relay and disposable domains are not accepted — you get
-  `Re-run with --email <addr> — most work and personal addresses are accepted; privacy-relay and disposable
-  domains are not.` and a chance to retype.
+- **Use an address you can read right now.** The install blocks until you have entered the emailed code.
+- **Work or personal is fine.** Privacy-relay and disposable domains are not accepted; the page tells you so
+  and lets you enter another.
 
 The same address becomes your portal login on the next page.
 

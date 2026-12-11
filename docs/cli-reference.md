@@ -18,7 +18,7 @@ it is safe and silent.
 ./run.sh
 ./run.sh --reset
 ./run.sh --license <jwt>
-./run.sh --email you@yourcompany.com --password 'pw' --model anthropic --anthropic-key sk-ant-...
+./run.sh --license <jwt> --password 'pw' --model anthropic --anthropic-key sk-ant-...
 ./run.sh --model bedrock --aws-access-key-id AKIA... --aws-secret-access-key ... [--aws-session-token ...] [--aws-region us-west-2]
 ./run.sh --model bedrock-instance-role [--aws-region us-east-1]
 ./run.sh --model gateway --gateway-url https://openrouter.ai/api --gateway-token sk-or-... [--gateway-model anthropic/claude-sonnet-5-5]
@@ -31,10 +31,10 @@ On an EC2 host the provider prompt first probes whether the instance role can ac
 | Flag | Effect |
 | --- | --- |
 | `--reset` | Tear down the stack **and its volumes**, then blank the configured `.env` values and set up fresh. Your license is kept. Destructive — see the table below. |
-| `--reset-license` | Forget the license as well: the JWT and both ids it can be re-fetched from. Prints the JWT to stderr first, because DuploCloud will not issue a second one for your address. Refused when the run cannot prompt (`-y`, or no tty) and no `--license` replaces it. |
-| `--license <jwt>` | Use a license JWT you already have. No licensing call is made. |
-| `--non-interactive`, `-y` | Never prompt. A missing required value is an error instead: `Missing <KEY> — pass its flag (non-interactive).` |
-| `--email <addr>` | Admin email (your UI login, and the address the license is issued to). Work or personal addresses both work; privacy-relay and disposable domains are rejected by the license server. |
+| `--reset-license` | Forget the license as well. Prints the JWT to stderr first, because DuploCloud will not issue a second one for your address (signing in again with the same address hands back the same license). Refused when the run cannot prompt (`-y`, or no tty) and no `--license` replaces it. On a studio that is already set up, sign in again with the **same** address: a license for another address is kept but the run stops, because the studio's admin is the old address (see below). |
+| `--license <jwt>` | Use a license JWT you already have. No licensing call is made. The token's email becomes the admin login. |
+| `--non-interactive`, `-y` | Never prompt. A missing required value is an error instead: `Missing <KEY> — pass its flag (non-interactive).` A first run with no license still needs the browser step: it prints the code and URL (no Enter prompt, no browser opened) and waits up to the code's lifetime (about 15 minutes), then exits if nobody confirmed it. Pass `--license <jwt>` to skip it. |
+| `--email <addr>` | No longer needed, and ignored with a one-line notice: the admin email is the one you confirm in the browser step (or the email in a `--license` token). Still accepted so existing scripts keep working. |
 | `--password <pw>` | Admin password. On a fresh install (no password saved in `.env` yet) it must be at least 12 characters, the portal's password policy; an already-saved password is taken as-is (`--reset` discards it, so the minimum applies again). A short one is refused up front, before `--reset` tears anything down or a license is requested. |
 | `--model <1\|2\|3\|4\|5\|anthropic\|bedrock\|gateway\|bedrock-instance-role\|subscription>` | LLM provider. `1` is anthropic, `2` is bedrock, `3` is gateway, `4` is bedrock-instance-role, `5` is subscription. Option `4` is only offered at the prompt when the probe proves the role can invoke Bedrock, but `--model bedrock-instance-role` can be passed directly — it then probes and **fails** rather than falling back, since you asked for it explicitly. |
 | `--anthropic-key <key>` | Anthropic API key. |
@@ -62,10 +62,11 @@ On an EC2 host the provider prompt first probes whether the instance role can ac
    pull` reports it better. `--help` is answered before this check, so it works on a bare machine.
 2. Creates `.env` from `.env.example` if it is missing.
 3. Adopts any changed framework defaults from `.env.example` — see [upgrading.md](upgrading.md#how-defaults-are-adopted).
-4. Resolves the admin email: flag, then `.env`, then prompt.
-5. Obtains a license for that address if `Licensing__Token` is empty — see
-   [configuration.md § Licensing](configuration.md#licensing). This is where a run can wait on you: the
-   license server emails the address a link, and the run polls for up to 2 minutes after it is clicked.
+4. Obtains a license if `Licensing__Token` is empty, through device sign-in — see
+   [configuration.md § Licensing](configuration.md#licensing). This is where a run can wait on you: it
+   prints a URL and a code, and polls (for up to 15 minutes) until you confirm them and your email in a
+   browser.
+5. Takes the admin email from the license (the address you confirmed, or the email in a `--license` token).
 6. Resolves password and LLM provider: flag, then `.env`, then prompt. A prompted password is asked
    twice and must match (and be non-empty); a `--password` flag or `.env` value is used as-is.
 7. Generates `Encryption__MasterKey`, `Authentication__JwtSharedSecret` and `Agent__ApiAuthToken` once, if unset.
@@ -99,8 +100,8 @@ On an EC2 host the provider prompt first probes whether the instance role can ac
     The same list is written to `.env` as `Extensions__DefaultIds` before the stack starts, so the portal's Get
     Started page does not count these as agents you installed.
 
-Steps 10–17 are each idempotent and skipped when already satisfied. So is step 5: a license already in
-`.env` is used as-is, and a run that was interrupted mid-verification resumes from the request id it saved.
+Steps 10–17 are each idempotent and skipped when already satisfied. So is step 4: a license already in
+`.env` is used as-is. A run interrupted mid-sign-in saves nothing, and the next run starts a new one.
 
 ## `stop.sh`
 
@@ -147,15 +148,18 @@ combine.
 use it to switch providers cleanly. Blanking `AWS_REGION` is also what forces `bedrock-instance-role` to
 re-probe on the next run instead of reusing the region already in `.env`.
 
-`--reset-license` blanks the four licensing keys and nothing else: `Licensing__Token`,
-`LICENSE_TRIAL_UUID`, `LICENSE_RECOVERY_UUID`, `LICENSE_REQUEST_EMAIL`. Dropping the ids is what makes it
-irreversible from the CLI — they are the handles a later run would otherwise use to pull the same license
-back down.
-
-You rarely need it to change address, though. `--email` alone is enough while a request is still unverified:
-a saved id can only verify the address it was made for, so giving a different admin email discards the id and
-requests afresh. That is the way out of a mistyped email — the one case where waiting for the link is futile,
-because it went somewhere you can't read.
+`--reset-license` blanks `Licensing__Token` and nothing else. The next run signs you in again in the
+browser, and the same address gets the same license back. Confirming a **different** address is not a
+harmless swap on a studio that is already set up: the studio's admin user, `DUPLO_ADMIN_TOKEN` and the
+workspace permissions all belong to the old address. So `run.sh` stores nothing (the new license is not
+saved, and the admin email is left alone) and stops, naming both ways out: `./run.sh --reset` to recreate the
+studio's admin as the new address (you confirm it in the browser again; agents and data in the studio are
+wiped), or `./run.sh --reset-license` again and confirm the old address. A `--license <jwt>` for another
+address is refused the same way, but its ways out differ, because the old token is still in `.env` and plain
+`--reset` would reuse it: `./run.sh --reset --license <jwt>` to recreate the studio's admin as that address, or
+`./run.sh` without `--license` to keep the studio as it is. Before the stack has been set up, a different address becomes the admin
+login with an `Admin email is now …` line; with `--reset` it simply becomes the admin login (`--reset` has
+already blanked the old one).
 
 Your `extensions/` directory is **never** touched by any of these — it is only ever on disk.
 
