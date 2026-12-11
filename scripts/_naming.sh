@@ -14,15 +14,19 @@
 
 _NAMING_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+# jq with CRs dropped: Windows jq ends lines with CRLF, and `read` keeps the CR, so a value would carry it into the
+# checks and the ✗ messages (command substitution already strips it under Git Bash; the read loops do not).
+_naming_jq() { jq "$@" | tr -d '\r'; }
+
 # naming_gate DIR MANIFEST — prints ✗ lines to stderr; returns 1 when any rule is violated. Also sets the global
 # NAMING_HAS_ADMIN to 1 when the backend has an admin-scoped controller, else 0: build-extension.sh reads it to
 # check the host SDK can load admin-scoped resources. Call it directly, not in a subshell, to see it.
 naming_gate() {
   local DIR="$1" MANIFEST="$2" viol=0 legacy=0 reason seg p u m name r bad fe_segs nres want hits
   local has_admin=0 has_ws=0 f route a sc n admin_prefix
-  if [ "$(jq -r '.naming.legacy // false' "$MANIFEST")" = true ]; then
+  if [ "$(_naming_jq -r '.naming.legacy // false' "$MANIFEST")" = true ]; then
     legacy=1
-    reason=$(jq -r '.naming.reason // ""' "$MANIFEST")
+    reason=$(_naming_jq -r '.naming.reason // ""' "$MANIFEST")
     if [ -z "${reason//[[:space:]]/}" ]; then
       echo "  ✗ naming.legacy is true but naming.reason is empty — say why this agent keeps its pre-agent names" >&2
       viol=1
@@ -40,22 +44,22 @@ naming_gate() {
       case "$seg" in extensions/*) ;; "") ;; *)
         echo "  ✗ resources[].restSegment '$seg' must start with 'extensions/' (e.g. extensions/$seg)" >&2; viol=1 ;;
       esac
-    done < <(jq -r '.resources[]? | select(.parent == null) | .restSegment // empty' "$MANIFEST")
+    done < <(_naming_jq -r '.resources[]? | select(.parent == null) | .restSegment // empty' "$MANIFEST")
     while IFS= read -r seg; do
       case "$seg" in extensions/*) ;; "") ;; *)
         echo "  ✗ resources[].parent.routeSegment '$seg' must start with 'extensions/' (match the parent's restSegment)" >&2; viol=1 ;;
       esac
-    done < <(jq -r '.resources[]?.parent?.routeSegment // empty' "$MANIFEST")
+    done < <(_naming_jq -r '.resources[]?.parent?.routeSegment // empty' "$MANIFEST")
     while IFS= read -r p; do
       case "$p" in extensions/*) ;; "") ;; *)
         echo "  ✗ frontend.routes[].path '$p' must start with 'extensions/' (never 'clouds/')" >&2; viol=1 ;;
       esac
-    done < <(jq -r '.frontend.routes[]?.path // empty' "$MANIFEST")
+    done < <(_naming_jq -r '.frontend.routes[]?.path // empty' "$MANIFEST")
     while IFS= read -r u; do
       case "$u" in extensions/*) ;; "") ;; *)
         echo "  ✗ frontend.menus relativeUrl '$u' must start with 'extensions/' (never 'clouds/')" >&2; viol=1 ;;
       esac
-    done < <(jq -r '.frontend.menus // [] | .. | objects | .relativeUrl? // empty' "$MANIFEST")
+    done < <(_naming_jq -r '.frontend.menus // [] | .. | objects | .relativeUrl? // empty' "$MANIFEST")
     while IFS= read -r m; do
       name=$(printf '%s' "$m" | sed -E 's/.*BsonCollection\("([^"]*)".*/\1/')
       case "$name" in extension_*) ;; *)
@@ -86,9 +90,9 @@ naming_gate() {
       done <<EOF
 $fe_segs
 EOF
-      nres=$(jq -r '[.resources[]? | select(.parent == null)] | length' "$MANIFEST")
+      nres=$(_naming_jq -r '[.resources[]? | select(.parent == null)] | length' "$MANIFEST")
       if [ "$nres" = "1" ] && [ -n "$fe_segs" ]; then
-        want=$(jq -r '[.resources[]? | select(.parent == null)][0].restSegment' "$MANIFEST")
+        want=$(_naming_jq -r '[.resources[]? | select(.parent == null)][0].restSegment' "$MANIFEST")
         while IFS= read -r seg; do
           [ -n "$seg" ] || continue
           [ "$seg" = "$want" ] || { echo "  ✗ frontend REST_SEGMENT '$seg' != manifest restSegment '$want' (they must be identical)" >&2; viol=1; }
@@ -149,14 +153,14 @@ EOF
   done < <(grep -rlE 'Controller<' "$DIR/backend" --include='*.cs' 2>/dev/null | grep -vE '/(bin|obj)/' || true)
   while IFS= read -r sc; do
     echo "  ✗ frontend agent scope '$sc' must be 'workspace' or 'admin' (this is not a Provider scope)" >&2; viol=1
-  done < <(jq -r '[.frontend.routes[]?.scope, .frontend.menus[]?.scope] | map(select(. != null and . != "workspace" and . != "admin")) | .[]' "$MANIFEST")
+  done < <(_naming_jq -r '[.frontend.routes[]?.scope, .frontend.menus[]?.scope] | map(select(. != null and . != "workspace" and . != "admin")) | .[]' "$MANIFEST")
   while IFS= read -r n; do
     echo "  ✗ frontend.menus node '$n' sets the agent 'scope' — only the TOP-LEVEL node of a menu tree may (the whole tree follows it)" >&2; viol=1
-  done < <(jq -r '.frontend.menus // [] | .[] | (.children // []) | .. | objects | select(has("scope")) | (.id // .title)' "$MANIFEST")
+  done < <(_naming_jq -r '.frontend.menus // [] | .[] | (.children // []) | .. | objects | select(has("scope")) | (.id // .title)' "$MANIFEST")
   while IFS=$'\t' read -r u sc; do
     [ -n "$u" ] || continue
     echo "  ✗ menu link '$u' is in a '$sc'-agent-scope menu tree but no frontend.routes[] entry has path '$u' with that agent scope (omitted = workspace)" >&2; viol=1
-  done < <(jq -r '(.frontend.routes // []) as $r | .frontend.menus // [] | .[] | (.scope // "workspace") as $s
+  done < <(_naming_jq -r '(.frontend.routes // []) as $r | .frontend.menus // [] | .[] | (.scope // "workspace") as $s
     | [.. | objects | .relativeUrl? // empty] | .[] as $u
     | select(([$r[] | select(.path == $u) | (.scope // "workspace")] | index($s)) == null) | "\($u)\t\($s)"' "$MANIFEST")
   # frontend.setup feeds the portal's "Agent Setup" nav; the portal silently ignores an invalid entry.
@@ -191,7 +195,7 @@ EOF
           printf '%s\n' "$hits" | head -8 | sed 's/^/      /' >&2; viol=1
         fi
       fi
-      if [ "$(jq -r '(.frontend.setup.relativeUrl)? // empty' "$MANIFEST" 2>/dev/null)" = "extensions/helloworld-setup" ]; then
+      if [ "$(_naming_jq -r '(.frontend.setup.relativeUrl)? // empty' "$MANIFEST" 2>/dev/null)" = "extensions/helloworld-setup" ]; then
         echo "  ✗ frontend.setup.relativeUrl is still the template's 'extensions/helloworld-setup' — use extensions/<idName>-setup (reference/02-authoring-guide.md)" >&2; viol=1
       fi ;;
   esac
