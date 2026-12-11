@@ -91,9 +91,10 @@ It declares that in `manifest.json`:
 ```
 
 - It skips only the namespacing rules: the `extensions/` path checks, `extension_` collections, controller and
-  skill-callback routes, and the `REST_SEGMENT` checks. An `AdminResourcesController` keeps its pre-agent route
-  but must still sit under `v1/aiservicedesk/admin/data/environment/`.
-- Every structural rule still applies: the legacy `frontend.menu` key, leftover template identifiers, header
+  skill-callback routes, and the `extensions/` prefix on `REST_SEGMENT`. An `AdminResourcesController` keeps its
+  pre-agent route but must still sit under `v1/aiservicedesk/admin/data/environment/`.
+- Every structural rule still applies: `REST_SEGMENT` equal to the manifest `restSegment` (for a single top-level
+  resource), the legacy `frontend.menu` key, leftover template identifiers, header
   actions, `frontend.setup`, route/menu `scope`, menu links that must match one of the agent's own
   `frontend.routes` paths, `[Authorize]` on plain controllers, and the admin-controller access node and child
   overrides.

@@ -9,8 +9,9 @@
 # One exception: an agent that takes over an existing built-in feature keeps that feature's customer URLs and
 # collections, declared in its manifest as  "naming": { "legacy": true, "reason": "<why>" }. That skips only the
 # namespacing rules (extensions/, extension_, environment/extensions/), needs a reason, and prints it on every
-# build. Every structural rule — menu links resolve to the agent's own routes, scope, admin controllers, [Authorize],
-# setup, header actions, template leftovers — still applies to a legacy agent.
+# build. Every structural rule — REST_SEGMENT equals the manifest restSegment, menu links resolve to the agent's own
+# routes, scope, admin controllers, [Authorize], setup, header actions, template leftovers — still applies to a
+# legacy agent.
 
 _NAMING_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -33,6 +34,14 @@ naming_gate() {
     else
       echo "    naming.legacy: $reason (extensions/ and extension_ namespacing skipped)"
     fi
+  fi
+
+  # The FE services' REST_SEGMENT constants, read once: the namespacing rules check their prefix, the structural rules
+  # their parity with the manifest. `|| true`: a frontend with no REST_SEGMENT constant must not abort under pipefail.
+  fe_segs=
+  if [ -d "$DIR/frontend/src" ]; then
+    fe_segs=$( { grep -rhoE "REST_SEGMENT[[:space:]]*=[[:space:]]*'[^']+'" "$DIR/frontend/src" 2>/dev/null || true; } \
+              | sed -E "s/.*'([^']+)'.*/\1/" | sort -u)
   fi
 
   # ── Namespacing rules (skipped by naming.legacy) ──────────────────────────────────────────────────────────────
@@ -75,35 +84,32 @@ naming_gate() {
             | grep -vE 'environment/(extensions/|extension-studio)' | grep -vE 'environment/\{' || true)
       [ -n "$bad" ] && { echo "  ! skill callback URL(s) not under 'environment/extensions/' — confirm they target this agent's restSegment:" >&2; printf '%s\n' "$bad" | sed 's/^/      /' >&2; }
     fi
-    # Frontend ↔ backend route parity: the FE service builds its data URL from REST_SEGMENT, which MUST be the full
-    # 'extensions/<…>' path AND (for a single top-level resource) equal the manifest restSegment. A bare leaf 404s
-    # every list/get/create/view-template call — the #1 scaffolding pitfall. See reference/00-naming.md.
-    if [ -d "$DIR/frontend/src" ]; then
-      # `|| true`: a frontend with no REST_SEGMENT constant must not abort the script silently under pipefail.
-      fe_segs=$( { grep -rhoE "REST_SEGMENT[[:space:]]*=[[:space:]]*'[^']+'" "$DIR/frontend/src" 2>/dev/null || true; } \
-                | sed -E "s/.*'([^']+)'.*/\1/" | sort -u)
-      while IFS= read -r seg; do
-        [ -n "$seg" ] || continue
-        case "$seg" in extensions/*) ;; *)
-          echo "  ✗ frontend REST_SEGMENT '$seg' must be the full 'extensions/<…>' path (== manifest restSegment), not a bare leaf — it 404s" >&2; viol=1 ;;
-        esac
-      done <<EOF
+    # The FE service builds its data URL from REST_SEGMENT, which MUST be the full 'extensions/<…>' path. A bare leaf
+    # 404s every list/get/create/view-template call — the #1 scaffolding pitfall. See reference/00-naming.md.
+    while IFS= read -r seg; do
+      [ -n "$seg" ] || continue
+      case "$seg" in extensions/*) ;; *)
+        echo "  ✗ frontend REST_SEGMENT '$seg' must be the full 'extensions/<…>' path (== manifest restSegment), not a bare leaf — it 404s" >&2; viol=1 ;;
+      esac
+    done <<EOF
 $fe_segs
 EOF
-      nres=$(_naming_jq -r '[.resources[]? | select(.parent == null)] | length' "$MANIFEST")
-      if [ "$nres" = "1" ] && [ -n "$fe_segs" ]; then
-        want=$(_naming_jq -r '[.resources[]? | select(.parent == null)][0].restSegment' "$MANIFEST")
-        while IFS= read -r seg; do
-          [ -n "$seg" ] || continue
-          [ "$seg" = "$want" ] || { echo "  ✗ frontend REST_SEGMENT '$seg' != manifest restSegment '$want' (they must be identical)" >&2; viol=1; }
-        done <<EOF
-$fe_segs
-EOF
-      fi
-    fi
   fi
 
   # ── Structural rules (every agent, legacy included) ───────────────────────────────────────────────────────────
+  # Frontend ↔ backend route parity: with a single top-level resource, every REST_SEGMENT must equal the manifest
+  # restSegment, or the FE calls a route the backend does not serve and every list/get/create 404s. Only the
+  # 'extensions/' prefix above is namespacing; this equality holds for a legacy agent's pre-agent segment too.
+  nres=$(_naming_jq -r '[.resources[]? | select(.parent == null)] | length' "$MANIFEST")
+  if [ "$nres" = "1" ] && [ -n "$fe_segs" ]; then
+    want=$(_naming_jq -r '[.resources[]? | select(.parent == null)][0].restSegment' "$MANIFEST")
+    while IFS= read -r seg; do
+      [ -n "$seg" ] || continue
+      [ "$seg" = "$want" ] || { echo "  ✗ frontend REST_SEGMENT '$seg' != manifest restSegment '$want' (they must be identical)" >&2; viol=1; }
+    done <<EOF
+$fe_segs
+EOF
+  fi
   if jq -e '.frontend.menu' "$MANIFEST" >/dev/null 2>&1; then
     echo "  ✗ legacy 'frontend.menu' is deprecated — use the 'frontend.menus' array" >&2; viol=1
   fi

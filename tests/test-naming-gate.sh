@@ -73,6 +73,23 @@ printf '[AccessControl(Parent = typeof(Workspace), ParentIdProperty = "OwnerWork
 if [ "$rc_ok" = 0 ] && [ "$RC" = 1 ] && grep -q "must be routed at 'v1/aiservicedesk/admin/data/environment/<…>'" <<<"$OUT"; then ok
 else bad "legacy-ok rc=$rc_ok out=$out_ok | bad-route rc=$RC out=$OUT"; fi
 
+t "naming.legacy still requires the frontend REST_SEGMENT to equal the manifest restSegment"
+new_ext '{"legacy":true,"reason":"keeps built-in URLs"}' Networks clouds/network-baselines networks
+mkdir -p "$D/frontend/src"; printf "const REST_SEGMENT = 'Network';\n" > "$D/frontend/src/network.service.ts"; run
+if [ "$RC" = 1 ] && grep -q "frontend REST_SEGMENT 'Network' != manifest restSegment 'Networks'" <<<"$OUT" \
+   && ! grep -q "must be the full 'extensions/<…>' path" <<<"$OUT"; then ok; else bad "rc=$RC out=$OUT"; fi
+
+t "naming.legacy accepts a bare pre-agent REST_SEGMENT that equals the manifest restSegment"
+new_ext '{"legacy":true,"reason":"keeps built-in URLs"}' Networks clouds/network-baselines networks
+mkdir -p "$D/frontend/src"; printf "const REST_SEGMENT = 'Networks';\n" > "$D/frontend/src/network.service.ts"; run
+if [ "$RC" = 0 ]; then ok; else bad "rc=$RC out=$OUT"; fi
+
+t "without the opt-out a bare REST_SEGMENT fails the extensions/ prefix check"
+new_ext null extensions/things extensions/things extension_things
+mkdir -p "$D/frontend/src"; printf "const REST_SEGMENT = 'things';\n" > "$D/frontend/src/thing.service.ts"; run
+if [ "$RC" = 1 ] && grep -q "frontend REST_SEGMENT 'things' must be the full 'extensions/<…>' path" <<<"$OUT" \
+   && grep -q "frontend REST_SEGMENT 'things' != manifest restSegment 'extensions/things'" <<<"$OUT"; then ok; else bad "rc=$RC out=$OUT"; fi
+
 t "without the opt-out an admin controller must sit under admin/data/environment/extensions/"
 new_ext null extensions/things extensions/things extension_things
 printf '[AccessControl(Parent = typeof(Workspace), ParentIdProperty = "OwnerWorkspaceId")]\n[Route("v1/aiservicedesk/admin/data/environment/faults")]\npublic class AdminThingsController : AdminResourcesController<Thing>\n{\n}\n' > "$D/backend/AdminThingsController.cs"; run
