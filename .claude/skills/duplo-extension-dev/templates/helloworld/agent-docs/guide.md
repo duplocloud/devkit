@@ -9,7 +9,7 @@ Say which questions or tasks should send the agent here, and which should not.
 
 ## Rules
 
-List what the agent must know before it calls the API: required fields, allowed values, limits, what needs an administrator.
+List what the agent must know before it calls the API: required fields, allowed values, limits, what needs an administrator. In an example command that changes data, write the full address, never one built from a shell variable.
 
 ## Workflows
 

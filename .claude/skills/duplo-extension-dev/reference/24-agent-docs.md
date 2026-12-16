@@ -90,6 +90,9 @@ The build writes `agent-docs/versions/<version>.json` and ships every file in th
   everything with no error. Check each name against the entity.
 - **`curl` needs `-g`** when a URL holds `[` and `]`, as in `filters[spec.ownerEmails]`. Without it curl treats them
   as a range and fails.
+- **In a command that changes data, write the full address**, like `"$DUPLO_HOST/v1/aiservicedesk/…/<resource>/<id>"`,
+  never one built from a variable such as `$BASE/<resource>`. Rules that limit what an agent may change check the text
+  of the command, and the person who approves it sees what it changes. Reading commands may use a variable.
 - **Never write secrets or customer data.** Every signed-in person can read the page, and the guide can reach logs
   and chat. Use made-up examples.
 - The docs only inform. They grant nothing, and the server still checks every call.
