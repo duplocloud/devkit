@@ -30,15 +30,14 @@ internal sealed partial class DocsWriter(string extensionDir, string workDir)
     public void Write(IReadOnlyList<Call> calls)
     {
         var manifest = ReadJson<JsonObject>("manifest.json");
-        var version = ManifestText(manifest, "version");
-        if (!Versions.IsValid(version))
-            throw new DocsException($"manifest.json: version '{version}' may only hold letters, digits, '.', '_' and '-'");
+        var id = ManifestName(manifest, "id");
+        var version = ManifestName(manifest, "version");
 
         var guide = ReadFile(GuideFile);
         var docs = new JsonObject
         {
             ["formatVersion"] = 1,
-            ["id"] = ManifestText(manifest, "id"),
+            ["id"] = id,
             ["name"] = ManifestText(manifest, "name"),
             ["version"] = version,
             ["summary"] = Summary(guide),
@@ -53,7 +52,9 @@ internal sealed partial class DocsWriter(string extensionDir, string workDir)
 
         Save($"{VersionsDir}/{version}.json", text);
         Directory.CreateDirectory(workDir);
-        File.WriteAllText(Path.Combine(workDir, "versions.txt"), string.Concat(WrittenVersions().Select(v => v + "\n")));
+        var versions = WrittenVersions().ToList();
+        File.WriteAllText(Path.Combine(workDir, "versions.txt"), string.Concat(versions.Select(v => v + "\n")));
+        File.WriteAllText(Path.Combine(workDir, "AgentDocsController.g.cs"), ControllerWriter.Write(id, version, versions));
     }
 
     private void Save(string file, string text)
@@ -235,6 +236,14 @@ internal sealed partial class DocsWriter(string extensionDir, string workDir)
     }
 
     private static bool IsObject(JsonNode? node) => node is JsonObject || node?.ToString() == "object";
+
+    /// <summary>A text that is safe in a file name, a route and C# code.</summary>
+    private static string ManifestName(JsonObject manifest, string key)
+    {
+        var text = ManifestText(manifest, key);
+        return Versions.IsValid(text) ? text : throw new DocsException(
+            $"manifest.json: {key} '{text}' must start with a letter or digit and may only hold letters, digits, '.', '_' and '-'");
+    }
 
     private static string ManifestText(JsonObject manifest, string key) =>
         manifest[key] is JsonValue value && value.TryGetValue(out string? text) && text.Length > 0

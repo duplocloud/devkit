@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Tests for scripts/agent-docs/generator, which writes an extension's docs from its compiled code.
-# Needs the .NET SDK and jq. Usage: ./tests/test-agent-docs.sh
+# Tests for scripts/agent-docs: the generator writes an extension's docs from its compiled code, and the import
+# builds them and their controller into the extension. Needs the .NET SDK, jq and curl. Usage: ./tests/test-agent-docs.sh
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 dotnet --version >/dev/null 2>&1 || { echo "skipped: no dotnet"; exit 0; }
@@ -10,24 +10,24 @@ t()   { printf '  %s … ' "$1"; }
 ok()  { echo "ok"; PASS=$((PASS+1)); }
 bad() { echo "FAIL: $1"; FAIL=$((FAIL+1)); }
 
-TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+# Without these, MSBuild and the compiler leave processes running after the test.
+export MSBUILDDISABLENODEREUSE=1 UseSharedCompilation=false
+TMP="$(mktemp -d)"; HOST_PID=""
+cleanup() { [ -z "$HOST_PID" ] || { kill "$HOST_PID"; wait "$HOST_PID"; } 2>/dev/null; rm -rf "$TMP"; }
+trap cleanup EXIT
+TARGETS="$PWD/scripts/agent-docs/AgentDocs.targets"
 FIXTURE="$PWD/tests/fixtures/agent-docs"
 THINGS='/v1/aiservicedesk/user/data/workspaces/{workspaceId}/environment/extensions/things'
 INPUTS="$TMP/inputs.txt"; EXT="$TMP/ext"; WORK="$TMP/work"; DOCS="$EXT/agent-docs/versions/0.2.0.json"
 
-# compile_fixture: compiles the fixture and writes its DLL and references to $INPUTS.
+# build_with_import <csproj> <dotnet args…>: builds it in Release with the import.
+build_with_import() { dotnet build "$@" -c Release --nologo -v q -p:CustomAfterMicrosoftCommonTargets="$TARGETS"; }
+
+# compile_fixture: compiles a copy of the fixture and writes its DLL and references to $INPUTS.
 compile_fixture() {
-  cat > "$TMP/inputs.targets" <<'XML'
-<Project>
-  <Target Name="WriteAgentDocsInputs" AfterTargets="CoreCompile">
-    <WriteLinesToFile File="$(AgentDocsInputs)" Overwrite="true"
-                      Lines="@(IntermediateAssembly->'%(FullPath)');@(ReferencePath->'%(FullPath)')" />
-  </Target>
-</Project>
-XML
-  cp -R "$FIXTURE/backend" "$TMP/backend"; rm -rf "$TMP/backend/bin" "$TMP/backend/obj"
-  dotnet build "$TMP/backend/Fixture.csproj" -c Release --nologo -v q \
-    -p:CustomAfterMicrosoftCommonTargets="$TMP/inputs.targets" -p:AgentDocsInputs="$INPUTS"
+  mkdir "$TMP/src"; cp -R "$FIXTURE/backend" "$FIXTURE/shared" "$TMP/src/"; rm -rf "$TMP"/src/*/bin "$TMP"/src/*/obj
+  build_with_import "$TMP/src/backend/Fixture.csproj" -p:AgentDocsProject=Fixture.csproj -p:AgentDocsInputs="$INPUTS" || return 1
+  [ -s "$INPUTS" ] || { echo "the import wrote no inputs"; return 1; } # MSBuild ignores an import that does not exist.
 }
 
 # The artifacts path keeps bin/ and obj/ out of the checkout.
@@ -36,7 +36,11 @@ build_generator() {
     --artifacts-path "$TMP/generator" -o "$TMP/generator/out"
 }
 
-for step in build_generator compile_fixture; do
+build_host() {
+  dotnet build tests/fixtures/agent-docs/host/host.csproj -c Release --nologo -v q --artifacts-path "$TMP/host" -o "$TMP/host/out"
+}
+
+for step in build_generator compile_fixture build_host; do
   t "$step"
   if OUT="$("$step" 2>&1)"; then ok; else bad "$OUT"; echo; echo "passed $PASS, failed $FAIL"; exit 1; fi
 done
@@ -268,6 +272,15 @@ for v in "../0.2.0" "0.2.0+build" ".hidden" $'0.2.0\n' ""; do
 done
 if [ -z "$res" ]; then ok; else bad "$res"; fi
 
+t "an id that is not a plain name fails"
+res=""
+for v in '../x' 'a/b' 'a b' 'a"b' '{id}' '[controller]' '.hidden' $'a\n' ''; do
+  new_ext; edit manifest.json --arg v "$v" '.id = $v'; run
+  if [ "$RC" != 1 ] || ! grep -q "^ERROR: manifest.json: .*id" <<<"$ERR" || [ -e "$EXT/agent-docs/versions" ] || [ -e "$WORK" ]; then
+    res="$res [$v: rc=$RC err=$ERR]"; fi
+done
+if [ -z "$res" ]; then ok; else bad "$res"; fi
+
 t "a summary on two lines becomes one"
 new_ext; printf '# Fixture\n\nTracks\nthings.\n\nMore.\n' > "$EXT/agent-docs/guide.md"; run; holds '.summary == "Tracks things."'
 
@@ -300,6 +313,98 @@ if [ "$RC" = 0 ] && [ "$(cat "$WORK/versions.txt")" = $'0.10.0\n0.10.0-rc.1\n0.9
    && [ "$(cat "$EXT/agent-docs/versions/0.9.0.json")" = "old 0.9.0" ] \
    && [ "$(cat "$EXT/agent-docs/versions/0.10.0.json")" = "old 0.10.0" ]; then ok
 else bad "rc=$RC out=$OUT err=$ERR versions=$(cat "$WORK/versions.txt" 2>/dev/null)"; fi
+
+# embed <csproj> <out-dir> <dotnet args…>: builds it with the docs of $EXT and the controller in $WORK.
+embed() {
+  local csproj="$1" out="$2"; shift 2
+  build_with_import "$TMP/src/$csproj" -o "$out" -p:AgentDocsProject="$(basename "$csproj")" \
+    -p:AgentDocsSource="$WORK/AgentDocsController.g.cs" -p:AgentDocsVersions="$EXT/agent-docs/versions" "$@"
+}
+# old_version <version>: adds a committed file with bytes that a text reader would change.
+old_version() { mkdir -p "$EXT/agent-docs/versions"; printf '\357\273\277{"version": "%s", "text": "caf\303\251"}\r\n' "$1" > "$EXT/agent-docs/versions/$1.json"; }
+
+t "the generated controller compiles with strict settings on both frameworks and language versions"
+new_ext; old_version 0.1.0; run
+res=""
+frameworks="net8.0:disable:12"
+[ "$(dotnet --version | cut -d. -f1)" -lt 10 ] || frameworks="$frameworks net8.0:enable:14 net10.0:enable:14 net10.0:disable:12"
+for config in $frameworks; do
+  IFS=: read -r tfm switch lang <<<"$config"
+  # The restore that a build runs first ignores TargetFramework.
+  OUT="$(dotnet restore "$TMP/src/shared/Shared.csproj" -p:TargetFramework="$tfm" 2>&1 \
+    && embed shared/Shared.csproj "$TMP/strict" --no-restore -p:TargetFramework="$tfm" -p:Nullable="$switch" -p:ImplicitUsings="$switch" \
+    -p:LangVersion="$lang" -p:TreatWarningsAsErrors=true -p:GenerateDocumentationFile=true -p:AnalysisMode=All 2>&1)" \
+    && grep -qa "AgentDocs_com_2Eexample_2Eagent_2Ddocs_2Dfixture" "$TMP/strict/Shared.dll" || res="$res [$config: $OUT]"
+done
+if [ -z "$res" ]; then ok; else bad "$res"; fi
+
+t "the import writes no inputs for another project"
+if OUT="$(build_with_import "$TMP/src/shared/Shared.csproj" -p:AgentDocsProject=Fixture.csproj -p:AgentDocsInputs="$TMP/other.txt" 2>&1)" \
+   && [ ! -e "$TMP/other.txt" ] && grep -q '/Fixture.dll$' <<<"$(head -1 "$INPUTS")"; then ok; else bad "$OUT"; fi
+
+# Two extensions in one host. The second patches an old line, and the two ids differ only in '-' and '_'.
+# A file named *.fr.json must not end up in a French satellite assembly.
+FIRST="$TMP/first-ext"; SECOND="$TMP/second-ext"
+new_ext; printf '\nCafé.\n' >> "$EXT/agent-docs/guide.md"; old_version 0.1.0; run
+t "the first extension builds"
+if OUT="$(embed backend/Fixture.csproj "$FIRST" 2>&1)"; then ok; else bad "$OUT"; fi
+cp -R "$EXT/agent-docs/versions" "$TMP/first-docs"
+
+t "the import adds nothing to a referenced project"
+if [ -f "$FIRST/Shared.dll" ] && grep -qa "agent-docs/0.2.0.json" "$FIRST/Fixture.dll" && ! grep -qa "AgentDocs_\|agent-docs/" "$FIRST/Shared.dll"
+then ok; else bad "$(ls "$FIRST")"; fi
+
+new_ext; edit manifest.json '.id = "com.example.agent-docs_fixture"'; old_version 0.3.0; old_version 0.1.0-rc.fr; run
+t "the second extension builds"
+if OUT="$(embed backend/Fixture.csproj "$SECOND" 2>&1)"; then ok; else bad "$OUT"; fi
+
+dotnet "$TMP/host/out/host.dll" "$FIRST/Fixture.dll" "$SECOND/Fixture.dll" >"$TMP/host.log" 2>&1 & HOST_PID=$!
+for _ in $(seq 1 150); do
+  if grep -q '^listening ' "$TMP/host.log" || ! kill -0 "$HOST_PID" 2>/dev/null; then break; fi
+  sleep 0.2
+done
+ADDRESS="$(sed -n 's/^listening //p' "$TMP/host.log")"
+t "a host loads both extensions from a stream"
+if [ -n "$ADDRESS" ]; then ok; else bad "$(cat "$TMP/host.log")"; fi
+
+# get <id> <path>: STATUS, TYPE and the body in $TMP/body, for the user that $SIGN_IN names.
+SIGN_IN="X-Test-User: ann"
+get() {
+  STATUS="$(curl -s --noproxy '*' --path-as-is --max-time 10 -o "$TMP/body" -w '%{http_code} %{content_type}' -H "$SIGN_IN" \
+    "$ADDRESS/v1/aiservicedesk/extensions/$1/agent-docs$2")"
+  TYPE="${STATUS#* }"; STATUS="${STATUS%% *}"
+}
+# serves <file>: the last answer is JSON with exactly the bytes of the file.
+serves() { if [ "$STATUS" = 200 ] && [[ "$TYPE" = application/json* ]] && cmp -s "$TMP/body" "$1"; then ok; else bad "$STATUS $TYPE $(cat "$TMP/body")"; fi; }
+A=com.example.agent-docs-fixture; B=com.example.agent-docs_fixture
+
+t "all three addresses need a signed-in user"
+res=""
+for path in "" /versions /versions/0.1.0; do SIGN_IN="X-Nobody: 1" get "$A" "$path"; [ "$STATUS" = 401 ] || res="$res [$path: $STATUS]"; done
+if [ -z "$res" ]; then ok; else bad "$res"; fi
+
+t "the docs of the installed version, byte for byte"
+get "$A" ""; serves "$TMP/first-docs/0.2.0.json"
+
+t "the docs of an older version, byte for byte"
+get "$A" /versions/0.1.0; serves "$TMP/first-docs/0.1.0.json"
+
+t "the list of versions"
+echo -n '{"installed":"0.2.0","versions":["0.2.0","0.1.0"]}' > "$TMP/list"; get "$A" /versions; serves "$TMP/list"
+
+t "unknown versions are not found"
+res=""
+for v in 9.9.9 ..%2F0.1.0 ../0.1.0 0.1.0.json 0.3.0; do get "$A" "/versions/$v"; [ "$STATUS" = 404 ] || res="$res [$v: $STATUS]"; done
+if [ -z "$res" ]; then ok; else bad "$res"; fi
+
+t "the second extension serves its own docs, and the manifest's version is the installed one"
+get "$B" ""; if [ "$(jq -r '.id + " " + .version' "$TMP/body")" = "$B 0.2.0" ]; then serves "$DOCS"; else bad "$STATUS $(cat "$TMP/body")"; fi
+
+t "its list holds a newer version first, and a version that ends like a language"
+echo -n '{"installed":"0.2.0","versions":["0.3.0","0.2.0","0.1.0-rc.fr"]}' > "$TMP/list"; get "$B" /versions; serves "$TMP/list"
+
+t "a version that ends like a language is served"
+get "$B" /versions/0.1.0-rc.fr; serves "$EXT/agent-docs/versions/0.1.0-rc.fr.json"
 
 echo
 echo "passed $PASS, failed $FAIL"
