@@ -1,0 +1,22 @@
+{
+  "calls": [
+    {
+      "method": "GET",
+      "path": "/v1/aiservicedesk/user/data/workspaces/{workspaceId}/environment/extensions/things",
+      "description": "List things, newest first.",
+      "query": { "filters[kind]": "Only this kind." },
+      "returns": "data.items: the things."
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/aiservicedesk/user/data/workspaces/{workspaceId}/environment/extensions/things/{id}",
+      "description": "Change a thing. Send the version you read.",
+      "body": { "status": "One of open, closed." }
+    },
+    {
+      "method": "GET",
+      "path": "/v1/aiservicedesk/admin/extensions/fixture/settings",
+      "description": "Read the settings."
+    }
+  ]
+}
