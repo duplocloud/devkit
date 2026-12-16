@@ -38,6 +38,7 @@ Use it when the question is about notes in this workspace. Do not use it for tic
 
 ## Rules
 
+- If `$DUPLO_WORKSPACE_ID` is empty, write the workspace id from your instructions in its place.
 - A list covers one workspace. Say which workspace you searched.
 - A change replaces the whole `spec`. Read the note, change the field, and send the full `spec` back with the
   `version` you read. A stale version is refused.
@@ -144,6 +145,8 @@ The build writes `agent-docs/versions/<version>.json` and ships every file in th
   `"$DUPLO_HOST/v1/aiservicedesk/…/<resource>/<id>"`. Only the variables the agent already has, `$DUPLO_HOST` and
   `$DUPLO_WORKSPACE_ID`, may stand in it. Rules that limit what an agent may change check the text of the command, and
   the person who approves it sees what it changes. Reading commands may use a variable.
+- **Older agents do not set `$DUPLO_WORKSPACE_ID`.** Tell the agent to write the workspace id from its instructions in
+  its place when it is empty.
 - **Text that comes from a person goes through a quoted heredoc into `jq`**, as in
   `jq -Rs '{spec: {text: .}}' <<'END_TEXT' | curl … -d @-`, not between `'…'`. There, a quote in the text breaks the
   command, and the text can run as one. Pick an end word that does not occur in the text: a line that equals it closes
