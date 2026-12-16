@@ -1,5 +1,13 @@
 <Project>
-  <!-- Imported through CustomAfterMicrosoftCommonTargets, which also reaches referenced projects, so each part checks AgentDocsProject. -->
+  <!-- Imported with -p:CustomAfterMicrosoftCommonTargets. Referenced projects must not get it, as it would replace an import of their own.
+       The definition covers references that the build adds later, the update the written ones. -->
+  <ItemDefinitionGroup>
+    <ProjectReference><GlobalPropertiesToRemove>CustomAfterMicrosoftCommonTargets</GlobalPropertiesToRemove></ProjectReference>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ProjectReference Update="@(ProjectReference)" GlobalPropertiesToRemove="%(GlobalPropertiesToRemove);CustomAfterMicrosoftCommonTargets" />
+  </ItemGroup>
+
   <Target Name="WriteAgentDocsInputs" AfterTargets="CoreCompile"
           Condition="'$(AgentDocsInputs)' != '' and '$(MSBuildProjectFile)' == '$(AgentDocsProject)'">
     <WriteLinesToFile File="$(AgentDocsInputs)" Overwrite="true"

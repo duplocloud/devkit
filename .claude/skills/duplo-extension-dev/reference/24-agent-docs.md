@@ -39,7 +39,8 @@ Use it when the question is about notes in this workspace. Do not use it for tic
 ## Rules
 
 - A list covers one workspace. Say which workspace you searched.
-- To change a note, read it first and send the `version` you read. A stale version is refused.
+- A change replaces the whole `spec`. Read the note, change the field, and send the full `spec` back with the
+  `version` you read. A stale version is refused.
 - Valid `status` values are `open` and `done`.
 - In a command that changes data, write the full path in the call itself, as below.
 
@@ -47,12 +48,14 @@ Use it when the question is about notes in this workspace. Do not use it for tic
 
 Mark a note done:
 
-1. List the notes with `GET …/extensions/example-notes` and find the one you want. Note its `id` and `version`.
-2. Update it:
+1. List the notes with `GET …/extensions/example-notes` and find the one you want. Note its `id`.
+2. Read it, change `status`, and send the full `spec` back:
 
 ```
-curl -sS -X PATCH -H "Authorization: Bearer $DUPLO_TOKEN" -H "Content-Type: application/json" \
-  -d '{"version": 3, "spec": {"status": "done"}}' \
+curl -fsS -H "Authorization: Bearer $DUPLO_TOKEN" \
+  "$DUPLO_HOST/v1/aiservicedesk/user/data/workspaces/$DUPLO_WORKSPACE_ID/environment/extensions/example-notes/<id>" |
+jq '.data | select(.spec) | {version, spec: (.spec + {status: "done"})}' |
+curl -fsS -X PATCH -H "Authorization: Bearer $DUPLO_TOKEN" -H "Content-Type: application/json" -d @- \
   "$DUPLO_HOST/v1/aiservicedesk/user/data/workspaces/$DUPLO_WORKSPACE_ID/environment/extensions/example-notes/<id>"
 ```
 ````
@@ -76,7 +79,7 @@ descriptions live here.
     {
       "method": "PATCH",
       "path": "/v1/aiservicedesk/user/data/workspaces/{workspaceId}/environment/extensions/example-notes/{id}",
-      "description": "Change a note. Send the version you read.",
+      "description": "Change a note. Replaces the whole spec: send all of it, with the version you read.",
       "body": { "spec.status": "open or done." },
       "returns": "data: the note after the change."
     }
@@ -109,11 +112,12 @@ The build fails when:
   method;
 - the method of a call reads more than one body, or a form and an object without an attribute. Mark a service with
   `[FromServices]` and a form object with `[FromForm]`;
+- an enum in a JSON body has a converter other than `JsonStringEnumConverter`, so the code does not show its values;
 - a `query` note has no text, names a path parameter, or differs from another only in upper and lower case;
 - a `body` note has no text, or names an unknown field, a field that holds an object, a key of a dictionary or free
   JSON, or a field below the third level;
 - the project uses the MSBuild property `CustomAfterMicrosoftCommonTargets`. A build with docs sets it, so use an
-  `<Import>` in the `.csproj` instead.
+  `<Import>` in the `.csproj` instead. A referenced project may use it.
 
 ## The addresses
 
@@ -140,6 +144,9 @@ The build writes `agent-docs/versions/<version>.json` and ships every file in th
 
 ## Rules for what you write
 
+- **The inherited `PATCH` replaces the whole `spec`.** A field that is left out is lost. Tell the agent to read the
+  `spec`, change it and send all of it back. This `PATCH` does not check `version`: say that a stale version is refused
+  only when your own code checks it.
 - **List filters need exact names.** The platform ignores a filter it does not know, so a wrong name returns
   everything with no error. Check each name against the entity.
 - **`curl` needs `-g`** when a URL holds `[` and `]`, as in `filters[spec.ownerEmails]`. Without it curl treats them

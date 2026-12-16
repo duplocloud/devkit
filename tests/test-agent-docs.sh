@@ -88,9 +88,9 @@ t "query in calls.json adds a parameter"
 holds '.calls[0].parameters | any(.name == "filters[kind]" and .in == "query" and .description == "Only this kind.")'
 
 t "body shape"
-holds '.calls[1].body | . == {version:"integer", status:"string: One of open, closed.", assigneeEmails:["string"], kind:"Small | Big",
-         parent:{version:"integer", status:"string", assigneeEmails:["string"], kind:"Small | Big",
-           parent:{version:"integer", status:"string", assigneeEmails:["string"], kind:"Small | Big", parent:"object"}}}'
+holds '.calls[1].body | . == {version:"integer", status:"string: One of open, closed.", assigneeEmails:["string"],
+         kind:"0 (Small) | 1 (Big)", parent:{version:"integer", status:"string", assigneeEmails:["string"], kind:"0 (Small) | 1 (Big)",
+           parent:{version:"integer", status:"string", assigneeEmails:["string"], kind:"0 (Small) | 1 (Big)", parent:"object"}}}'
 
 t "changesData and adminOnly"
 holds '[.calls[] | [.changesData, .adminOnly]] == [[false,false],[true,false],[false,true]]'
@@ -178,6 +178,60 @@ if [ "$RC" = 0 ] && jq -e '.calls[3] | has("body") | not' "$DOCS" >/dev/null; th
   new_ext; add_call POST /v1/bodies/plain-binder; run
   refused_once "POST /v1/bodies/plain-binder" "thing" "[FromServices]" "[FromForm]" "agent-docs/calls.json"
 else bad "rc=$RC err=$ERR docs=$(cat "$DOCS")"; fi
+
+t "a text parameter that cannot be null is required; a list is not"
+new_ext; add_call GET /v1/reading/required; add_call GET /v1/reading/oblivious; run
+holds '[.calls[3].parameters[] | select(.required) | .name] == ["text","X-Trace","address"]
+       and [.calls[4].parameters[].required] == [false]'
+
+t "a type that a text can fill is a query value, not a body"
+new_ext; add_call GET /v1/reading/simple; run
+holds '(.calls[3] | has("body") | not) and [.calls[3].parameters[] | .in + " " + .name + " " + (.type | tojson)]
+       == ["query cursor \"string\"", "query address \"string\"", "query money \"string\"", "query more [\"string\"]"]'
+
+t "bytes without an attribute are the body"
+new_ext; add_call POST /v1/reading/bytes; run; holds '.calls[3] | .body == "string" and (has("parameters") | not)'
+
+t "query names: [ModelBinder(Name)], a name as the prefix of an object, and no JSON names"
+new_ext; add_call GET '/v1/reading/names/{id}'; run; holds '[.calls[3].parameters[].name] == ["id","q","f.sort","f.max","sort","max"]'
+
+t "form names and values follow model binding, not JSON"
+new_ext; add_call POST /v1/reading/form; run
+holds '.calls[3].body == {title:"string", given_name:"string", kind:"Small | Big", inner:{id:"string", hidden:"string", at:"string"},
+         extra:{id:"string", hidden:"string", at:"string"}}'
+
+t "a binder in a form reads one field, as JSON"
+new_ext; add_call POST /v1/reading/json-in-form; add_call POST /v1/reading/generic-binder; run
+holds '.calls[3].body == {thing:{renamed_id:"string", at:{value:"integer"}}} and .calls[4].body == {file:"file", part:{id:"string"}}'
+
+t "an override keeps the binder and the field name of its base, unless it has the same attribute itself"
+new_ext; add_call POST /v1/reading/base-files; run
+holds '.calls[3].body == {files:["file"], resource:{renamed_id:"string", at:{value:"integer"}}}'
+
+t "JSON fields: filled by the constructor, or marked with [JsonInclude]"
+new_ext; add_call POST /v1/reading/members; run
+holds '.calls[3].body == {filled:{full_name:"string", size:"integer"}, twoConstructors:{open:"string"}, chosen:{name:"string"},
+         included:{kept:"string", field:"string", private:"string"}, struct:{open:"integer"}}'
+
+t "enums in JSON are numbers, unless a converter reads names"
+new_ext; add_call POST /v1/reading/enums; run
+holds '.calls[3].body == {code:"200 (Ok) | 404 (Missing)", level:"Low | very-high", levels:["Low | very-high"],
+         byProperty:"Ok | Missing", byGeneric:"Ok | Missing"}'
+
+t "an enum with a converter of its own fails"
+new_ext; add_call POST /v1/reading/own-enum; run
+refused_once "POST /v1/reading/own-enum" "CodeConverter" "JsonStringEnumConverter" "agent-docs/calls.json"
+
+t "BSON is free JSON"
+new_ext; add_call POST /v1/reading/bson; run; holds '.calls[3].body == {document:"object", value:"object"}'
+
+t "a method without a route takes it from the first definition, not from a class between them"
+new_ext; add_call GET /v1/routes/original; run; res="$RC$ERR"
+new_ext; add_call GET /v1/routes/between; run
+if [ "$res" = 0 ] && ! grep -q '^  GET /v1/routes/between' <<<"$ERR"; then refused "not in the code: GET /v1/routes/between."; else bad "$res $ERR"; fi
+
+t "[action] uses [ActionName] as it is written, and drops Async only from a method name"
+new_ext; for name in from-base KeptAsync Cut; do add_call GET "/v1/routes/$name"; done; run; holds '.calls | length == 6'
 
 t "nested lists, a list of itself and a key-value pair"
 new_ext; add_call POST /v1/bodies/lists; run
@@ -382,6 +436,19 @@ cp -R "$EXT/agent-docs/versions" "$TMP/first-docs"
 t "the import adds nothing to a referenced project"
 if [ -f "$FIRST/Shared.dll" ] && grep -qa "agent-docs/0.2.0.json" "$FIRST/Fixture.dll" && ! grep -qa "AgentDocs_\|agent-docs/" "$FIRST/Shared.dll"
 then ok; else bad "$(ls "$FIRST")"; fi
+
+t "a referenced project keeps the import that it has in the same place"
+if grep -qa "kept-own-import" "$FIRST/Shared.dll"; then ok; else bad "Own.targets did not run"; fi
+
+t "an import of the project itself in that place is found, also when only Release has it"
+res="$(
+  . scripts/_agent_docs.sh
+  release="$TMP/src/shared/Release.csproj"
+  sed "s/ == ''\">\$(MSB/ == '' and '\$(Configuration)' == 'Release'\">\$(MSB/" "$TMP/src/shared/Shared.csproj" > "$release"
+  for csproj in "$TMP/src/shared/Shared.csproj" "$release" "$TMP/src/backend/Fixture.csproj"; do echo "[$(basename "$(agent_docs_own_import "$csproj")")]"; done 2>&1
+  grep -c "Configuration)' == 'Release'" "$release"; rm "$release"
+)"
+if [ "$res" = $'[Own.targets]\n[Own.targets]\n[]\n1' ]; then ok; else bad "$res"; fi
 
 new_ext; edit manifest.json '.id = "com.example.agent-docs_fixture"'; old_version 0.3.0; old_version 0.1.0-rc.fr; run
 t "the second extension builds"

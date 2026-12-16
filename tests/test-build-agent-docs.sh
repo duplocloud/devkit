@@ -14,6 +14,7 @@ EXT="samples/.test-build-agent-docs"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP" "$ROOT/$EXT"' EXIT
 mkdir -p "$TMP/bin" "$TMP/sdkfeed"
 CALLS="$TMP/calls"
+IMPORT="-p:CustomAfterMicrosoftCommonTargets=$ROOT/scripts/agent-docs/AgentDocs.targets"
 
 echo pkg > "$TMP/sdkfeed/Duplocloud.AiHelpdesk.Sdk.1.0.6.nupkg"
 ( cd "$TMP/sdkfeed" && zip -q "$TMP/sdk.zip" ./*.nupkg )
@@ -30,10 +31,12 @@ EOF
 
 # dotnet: records each call. The docs compile writes the inputs file, as the import does, unless STUB_NO_INPUTS=1; the
 # generator writes its files and one warning, or fails with STUB_GENERATOR_FAILS=1; a publish writes the bundle's DLLs.
+# STUB_OWN_IMPORT is the project's own import.
 cat > "$TMP/bin/dotnet" <<EOF
 #!/usr/bin/env bash
 [ "\${1:-}" = --version ] && { echo 10.0.404; exit 0; }
-echo "dotnet \$* import=\${CustomAfterMicrosoftCommonTargets:-}" >> "$CALLS"
+echo "dotnet \$*" >> "$CALLS"
+case "\$*" in *-getProperty:*) echo "\${STUB_OWN_IMPORT:-/sdk/Custom.After.Microsoft.Common.targets}"; exit 0 ;; esac
 out=""; inputs=""; prev=""
 for a in "\$@"; do
   [ "\$prev" = -o ] && out=\$a; prev=\$a
@@ -80,7 +83,7 @@ run_build() {
 }
 fail() { bad "${1:-} rc=$RC calls=$(cat "$CALLS") log=$(tail -8 <<<"$LOG")"; }
 
-compiles()    { grep -E '^dotnet (ms)?build Duplo.Extension.HelloWorld.csproj ' "$CALLS"; }
+compiles()    { grep -E '^dotnet (ms)?build Duplo.Extension.HelloWorld.csproj ' "$CALLS" | grep -v -- -getProperty; }
 generators()  { grep 'agent-docs.dll ' "$CALLS"; }
 publishes()   { grep '^dotnet publish Duplo.Extension.HelloWorld.csproj ' "$CALLS"; }
 # count <text>: how many lines of stdin hold it.
@@ -91,7 +94,7 @@ work_dir() { compiles | sed -nE 's|.* -p:AgentDocsInputs=([^ ]+)/inputs\.txt .*|
 warns_once() {
   [ "$RC" = 0 ] && [ -f "$EXT/dist/agent.zip" ] && [ "$(count WARNING <<<"$LOG")" = 1 ] && grep WARNING <<<"$LOG" | grep -qF -- "$1" \
     && [ -z "$(compiles)" ] && ! grep -q 'agent-docs\.\|AgentDocsSource' "$CALLS" && [ "$(publishes | wc -l | tr -d ' ')" = 1 ] \
-    && [ ! -e "$EXT/agent-docs/versions" ] && ! grep -q 'import=.' "$CALLS"
+    && [ ! -e "$EXT/agent-docs/versions" ] && ! grep -q CustomAfterMicrosoftCommonTargets "$CALLS"
 }
 
 echo "build agent docs:"
@@ -110,24 +113,24 @@ if [ "$RC" = 0 ] && grep -q "^::warning::$EXT.*agent-docs/guide.md" <<<"$LOG" &&
 
 t "with a guide: compile, generator, restore, publish, in this order"
 run_build ready
-order="$(sed -nE -e 's/^dotnet (ms)?build Duplo.*/compile/p' -e 's/^dotnet publish .*agent-docs\.csproj.*/build-generator/p' \
+order="$(sed -nE -e 's/^dotnet msbuild .* -getProperty.*/look/p' -e 's/^dotnet (ms)?build Duplo.*/compile/p' -e 's/^dotnet publish .*agent-docs\.csproj.*/build-generator/p' \
   -e 's/^dotnet [^ ]*agent-docs\.dll .*/generate/p' -e 's/^dotnet (restore|publish) Duplo.*/\1/p' "$CALLS" | tr '\n' ' ')"
-if [ "$RC" = 0 ] && [ -f "$EXT/dist/agent.zip" ] && [ "$order" = "restore compile build-generator generate restore publish " ]
+if [ "$RC" = 0 ] && [ -f "$EXT/dist/agent.zip" ] && [ "$order" = "restore look compile build-generator generate restore publish " ]
 then ok; else fail "order=$order"; fi
 
 t "the compile is in the AgentDocs configuration, without obfuscation, and writes outside backend/"
 if compiles | grep -F -- '-p:Configuration=AgentDocs ' | grep -F -- '-p:DuploObfuscate=false' | grep -F -- '-p:TargetFramework=net8.0' \
-     | grep -F -- '-p:AgentDocsProject=Duplo.Extension.HelloWorld.csproj' | grep -qF -- "import=$ROOT/scripts/agent-docs/AgentDocs.targets" \
+     | grep -F -- '-p:AgentDocsProject=Duplo.Extension.HelloWorld.csproj' | grep -qF -- "$IMPORT" \
    && [ "$(work_dir | cut -c1)" = / ] && compiles | grep -qF -- "-p:OutputPath=$(work_dir)/bin/" && [[ "$(work_dir)" != "$ROOT"/* ]]; then ok; else fail; fi
 
 t "the generator is built outside scripts/"
 if grep 'agent-docs.csproj' "$CALLS" | grep -F -- "--artifacts-path $(work_dir)/" | grep -qF -- "-o $(work_dir)/"; then ok; else fail; fi
 
 t "only the publish has the docs, with absolute paths"
-if publishes | grep -F -- "import=$ROOT/scripts/agent-docs/AgentDocs.targets" \
+if publishes | grep -F -- "$IMPORT" \
      | grep -F -- "-p:AgentDocsSource=$(work_dir)/AgentDocsController.g.cs" | grep -F -- '-p:AgentDocsProject=Duplo.Extension.HelloWorld.csproj' \
      | grep -qF -- "-p:AgentDocsVersions=$ROOT/$EXT/agent-docs/versions" && [ "$(count AgentDocsSource < "$CALLS")" = 1 ] \
-   && [ "$(count 'import=/' < "$CALLS")" = 2 ] && ! grep -qF -- '-p:CustomAfterMicrosoftCommonTargets' "$CALLS"; then ok; else fail; fi
+   && [ "$(count '-p:CustomAfterMicrosoftCommonTargets=/' < "$CALLS")" = 2 ]; then ok; else fail; fi
 
 t "the baseline publish has no AgentDocs property"
 if grep _sdkbaseline "$CALLS" | grep -q publish && ! grep _sdkbaseline "$CALLS" | grep -q AgentDocs; then ok; else fail; fi
@@ -174,13 +177,23 @@ if [ "$RC" = 1 ] && [ ! -e "$EXT/dist/agent.zip" ]; then ok; else fail; fi
 
 t "a compile that wrote no inputs fails the build and says why"
 run_build ready STUB_NO_INPUTS=1
-if [ "$RC" = 1 ] && grep -q "^ERROR: $EXT" <<<"$LOG" && grep -q CustomAfterMicrosoftCommonTargets <<<"$LOG" && [ -z "$(generators)" ] && [ -z "$(publishes)" ]
+if [ "$RC" = 1 ] && grep -q "^ERROR: $EXT.*AgentDocs.targets" <<<"$LOG" && [ -z "$(generators)" ] && [ -z "$(publishes)" ]
 then ok; else fail; fi
+
+t "a project with an import of its own in that place fails before the compile, and the message says what to use"
+run_build ready STUB_OWN_IMPORT=/ext/own.targets
+if [ "$RC" = 1 ] && grep -q "^ERROR: $EXT: CustomAfterMicrosoftCommonTargets.*/ext/own.targets" <<<"$LOG" && grep -q '<Import>' <<<"$LOG" \
+   && [ -z "$(compiles)" ] && [ -z "$(publishes)" ]; then ok; else fail; fi
+
+t "the import is looked for with the properties of the publish"
+if grep -- '-getProperty:CustomAfterMicrosoftCommonTargets ' "$CALLS" | grep -F -- '-p:Configuration=Release ' | grep -F -- '-p:DuploSdkVersion=1.0.6 ' \
+   | grep -qF -- '-p:TargetFramework=net8.0 '; then ok; else fail; fi
 
 t "a licensed build: the compile has no license, the publish has the license and the docs, no temp folder is left"
 echo k > "$TMP/lic.key"
 run_build ready ARMDOT_LICENSE_FILE_PATH="$TMP/lic.key" DUPLO_ARMDOT_DIR="$ROOT/tests/fixtures/armdot-config"
 if [ "$RC" = 0 ] && compiles | grep -F -- '-p:DuploObfuscate=false' | grep -vq 'DuploObfuscate=true\|ArmDotLicenseFile' \
+   && grep -- -getProperty "$CALLS" | grep -q 'DuploObfuscate=true -p:ArmDotLicenseFile' \
    && publishes | grep -F -- '-p:DuploObfuscate=true' | grep -qF -- '-p:AgentDocsSource=' && [ ! -e "$(work_dir)" ]; then ok; else fail; fi
 
 t "both container launches pass GITHUB_ACTIONS on"

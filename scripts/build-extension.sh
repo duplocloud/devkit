@@ -340,8 +340,8 @@ build_one() {
   # publish that skips its own restore can only load what the restore resolved.
   ( cd "$DIR/backend" && dotnet restore "$(basename "$CSPROJ")" -p:TargetFramework="$tfm" -p:DuploSdkVersion="$sdk_ver" \
       "${OBFUSCATE_PROPS[@]}" \
-      && CustomAfterMicrosoftCommonTargets="$AGENT_DOCS_IMPORT" dotnet publish "$(basename "$CSPROJ")" --no-restore \
-           -c Release -o "$out/backend" -p:TargetFramework="$tfm" -p:DuploSdkVersion="$sdk_ver" "${OBFUSCATE_PROPS[@]}" "${AGENT_DOCS_PROPS[@]}" )
+      && dotnet publish "$(basename "$CSPROJ")" --no-restore -c Release -o "$out/backend" \
+           -p:TargetFramework="$tfm" -p:DuploSdkVersion="$sdk_ver" "${OBFUSCATE_PROPS[@]}" "${AGENT_DOCS_PROPS[@]}" )
 
   # The extension is hot-loaded into a child AssemblyLoadContext that serves the whole SDK closure from the host's
   # Default context, so those DLLs must not ship in the bundle (they only bloat it past the ingress limit). Compute

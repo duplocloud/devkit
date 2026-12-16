@@ -128,7 +128,7 @@ internal sealed partial class DocsWriter(string extensionDir, string workDir)
             var call = matches[0];
             var actions = string.Join(", ", matches.Select(c => c.Action));
             if (matches.Count > 1) errors.Add($"{CallsFile}: {name}: more than one method answers it: {actions}");
-            else if (call.Problem != null) errors.Add($"{CallsFile}: {name}: {call.Problem}");
+            else if (call.Input.Problem != null) errors.Add($"{CallsFile}: {name}: {call.Input.Problem}");
             else if (!seen.Add(call)) errors.Add($"{CallsFile}: {name} is listed twice");
             else described.Add(Describe(call, note, errors));
         }
@@ -171,13 +171,13 @@ internal sealed partial class DocsWriter(string extensionDir, string workDir)
         foreach (var (name, text) in query)
         {
             var error = string.IsNullOrWhiteSpace(text) ? "has no text"
-                : call.Parameters.Any(p => p.In == "path" && p.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) ? "is part of the path"
+                : call.Input.Parameters.Any(p => p.In == "path" && p.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) ? "is part of the path"
                 : added.TryAdd(name, text) ? null : "is there twice; upper and lower case are the same";
             if (error != null) errors.Add($"{CallsFile}: {NameOf(call)}: query '{name}' {error}");
         }
 
         var parameters = new JsonArray();
-        foreach (var parameter in call.Parameters)
+        foreach (var parameter in call.Input.Parameters)
         {
             string? description = null;
             if (parameter.In == "query") added.Remove(parameter.Name, out description);
@@ -203,7 +203,7 @@ internal sealed partial class DocsWriter(string extensionDir, string workDir)
     /// <summary>The body's shape, with each note after the type of its field.</summary>
     private static JsonNode? DescribeBody(Call call, Dictionary<string, string?> notes, List<string> errors)
     {
-        var body = call.Body?.DeepClone();
+        var body = call.Input.Body?.DeepClone();
         foreach (var (field, text) in notes)
         {
             if (AddNote(body, field, text) is { } error) errors.Add($"{CallsFile}: {NameOf(call)}: {error}");
@@ -230,7 +230,7 @@ internal sealed partial class DocsWriter(string extensionDir, string workDir)
     }
 
     // Both look the same in the shape: an object below the last level, and a dictionary or free JSON.
-    private static string NotShown(string parent, int level) => level < JsonShape.MaxLevels
+    private static string NotShown(string parent, int level) => level < Shape.MaxLevels
         ? $"'{parent}' is a dictionary or free JSON and has no fixed fields"
         : $"'{parent}' is a dictionary or free JSON and has no fixed fields, or its fields are below the three levels that the docs show";
 
