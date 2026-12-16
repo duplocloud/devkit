@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Fixture;
 
@@ -79,6 +80,147 @@ public class RulesController : ControllerBase
     [Authorize(Roles = "Administrator,User")]
     [HttpDelete("everyone")]
     public IActionResult Everyone() => Ok();
+}
+
+public abstract class RenamedBase<T> : ControllerBase
+{
+    [HttpPost]
+    public virtual IActionResult Create([FromBody] T entity) => Ok();
+
+    [HttpPut("{id}")]
+    [Authorize(Roles = "Administrator")]
+    public virtual IActionResult Update(string id, [FromBody] T entity) => Ok();
+
+    [HttpGet("by-name/{value}")]
+    public virtual IActionResult Find(string value) => Ok();
+
+    [HttpGet("by-number/{value}")]
+    public virtual IActionResult Find(int value) => Ok();
+}
+
+public abstract class RenamedMiddle<T> : RenamedBase<List<T>>
+{
+}
+
+// C# lets an override rename parameters; ASP.NET still inherits the attributes.
+[ApiController]
+[Route("v1/overrides")]
+public class OverridesController : RenamedMiddle<Thing>
+{
+    public override IActionResult Create(List<Thing> resource) => Ok();
+
+    [HttpPut("{key}")]
+    public override IActionResult Update(string key, List<Thing> resource) => Ok();
+
+    public override IActionResult Find(int value) => Ok();
+}
+
+[ApiController]
+[Route("v1/bodies")]
+public class BodiesController : ControllerBase
+{
+    [HttpPost("marked")]
+    public IActionResult Marked([FromBody] Thing body, Clock clock) => Ok();
+
+    [HttpPost("two")]
+    public IActionResult Two(Thing one, Clock two) => Ok();
+
+    [HttpPost("body-and-file")]
+    public IActionResult BodyAndFile([FromBody] Thing body, IFormFile file) => Ok();
+
+    [HttpPost("keyed")]
+    public IActionResult Keyed([FromKeyedServices("utc")] Clock clock) => Ok();
+
+    [HttpPost("file-and-service")]
+    public IActionResult FileAndService(IFormFile file, IServiceProvider services) => Ok();
+
+    [HttpPost("nested")]
+    public IActionResult Nested(NewThing thing) => Ok();
+
+    [HttpPost("lists")]
+    public IActionResult Lists(Lists lists) => Ok();
+
+    [HttpGet("query-list")]
+    public IActionResult QueryList([FromQuery] List<Thing> things, string? text) => Ok();
+}
+
+[ApiController]
+[Route("v1/matches")]
+public class MatchesController : ControllerBase
+{
+    [HttpGet("over/{id:int}")]
+    public IActionResult Over(int id) => Ok();
+
+    [HttpGet("over/{id:guid}")]
+    public IActionResult Over(Guid id) => Ok();
+
+    [HttpGet("same")]
+    [HttpGet("Same")]
+    public IActionResult Same() => Ok();
+}
+
+// ASP.NET serves none of the next four.
+[Route("v1/not-served/internal")]
+internal class InternalController : ControllerBase
+{
+    [HttpGet]
+    public IActionResult Get() => Ok();
+}
+
+[NonController]
+[Route("v1/not-served/non-controller")]
+public class SwitchedOffController : ControllerBase
+{
+    [HttpGet]
+    public IActionResult Get() => Ok();
+}
+
+[Route("v1/not-served/open")]
+public class OpenController<T> : ControllerBase
+{
+    [HttpGet]
+    public IActionResult Get() => Ok();
+}
+
+public static class Outer
+{
+    [Route("v1/not-served/nested")]
+    public class NestedController : ControllerBase
+    {
+        [HttpGet]
+        public IActionResult Get() => Ok();
+    }
+}
+
+public class Clock
+{
+    public string? Zone { get; set; }
+}
+
+public class NewThing
+{
+    public string? Name { get; set; }
+    public NewSpec? Spec { get; set; }
+    public List<Thing>? Parts { get; set; }
+    public Dictionary<string, string>? Labels { get; set; }
+}
+
+public class NewSpec
+{
+    public string? Status { get; set; }
+    public List<string>? Tags { get; set; }
+    public ThingPatch? Deep { get; set; }
+}
+
+public class Menu : List<Menu>
+{
+}
+
+public class Lists
+{
+    public Menu? Menu { get; set; }
+    public List<List<Thing>>? Grid { get; set; }
+    public KeyValuePair<string, Thing> Pair { get; set; }
 }
 
 public class Thing

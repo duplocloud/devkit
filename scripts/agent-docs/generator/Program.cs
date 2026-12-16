@@ -21,7 +21,8 @@ catch (DocsException e)
 }
 catch (Exception e)
 {
-    Console.Error.WriteLine($"ERROR: {e}");
+    var kind = e is IOException or UnauthorizedAccessException ? "" : $"unexpected {e.GetType().Name}: ";
+    Console.Error.WriteLine($"ERROR: {kind}{e.Message.ReplaceLineEndings(" ")}");
 }
 return 1;
 

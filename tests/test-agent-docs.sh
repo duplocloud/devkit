@@ -48,17 +48,20 @@ run() { dotnet "$TMP/generator/out/agent-docs.dll" "$INPUTS" "$EXT" "$WORK" >"$T
 edit() { local f="$EXT/$1"; shift; jq "$@" "$f" > "$TMP/edited" && mv "$TMP/edited" "$f"; }
 # add_call <method> <path>: lists one more call in calls.json.
 add_call() { edit agent-docs/calls.json --arg m "$1" --arg p "$2" '.calls += [{method:$m, path:$p, description:"x"}]'; }
+# refused_once <text…>: refused, with a single line.
+refused_once() { if [ "$(wc -l < "$TMP/err" | tr -d ' ')" = 1 ]; then refused "$@"; else bad "not one line: $ERR"; fi; }
 # holds <jq filter>: the run passed, printed no error, and the filter is true for the written docs.
 holds() {
   if [ "$RC" = 0 ] && [ -z "$ERR" ] && jq -e --arg things "$THINGS" "$1" "$DOCS" >/dev/null; then ok
   else bad "rc=$RC out=$OUT err=$ERR docs=$(cat "$DOCS" 2>/dev/null)"; fi
 }
-# refused <text…>: the run failed with ERROR and every text, and wrote nothing.
+# refused <text…>: the run failed with ERROR and every text, without a stack trace, and wrote nothing.
 refused() {
   local text
   for text in "ERROR: " "$@"; do
     grep -qF -- "$text" <<<"$ERR" || { bad "no '$text': rc=$RC out=$OUT err=$ERR"; return; }
   done
+  if grep -q '^ *at ' <<<"$ERR"; then bad "stack trace: $ERR"; return; fi
   if [ "$RC" = 1 ] && [ ! -e "$DOCS" ] && [ ! -e "$WORK/versions.txt" ]; then ok; else bad "rc=$RC out=$OUT err=$ERR"; fi
 }
 
@@ -133,6 +136,62 @@ new_ext; add_call POST /v1/Rules/shapes; run
 holds '.calls[3].body == {renamed_field:"number", flag:"boolean", when:"date-time", key:"string", bytes:"string", map:"object",
          node:"object", things:[{id:"string"}]}'
 
+t "an override that renames a parameter keeps the route, the source and the role of its base"
+new_ext; add_call POST /v1/overrides; add_call PUT '/v1/overrides/{key}'; run
+holds '(.calls[3] | .body == [{id:"string"}] and .adminOnly == false) and (.calls[4] | .body == [{id:"string"}] and .adminOnly == true)'
+
+t "an override of one overload takes the route of that overload"
+new_ext; add_call GET '/v1/overrides/by-number/{value}'; add_call GET '/v1/overrides/by-name/{value}'; run
+holds '[.calls[3,4].parameters[0].type] == ["integer","string"]'
+
+t "[FromBody] wins over a body without an attribute"
+new_ext; add_call POST /v1/bodies/marked; run; holds '.calls[3].body == {id:"string"}'
+
+t "a call with two bodies fails"
+new_ext; add_call POST /v1/bodies/two; run; refused_once "POST /v1/bodies/two" "one, two" "agent-docs/calls.json"
+
+t "a call with [FromBody] and a form file fails"
+new_ext; add_call POST /v1/bodies/body-and-file; run; refused_once "POST /v1/bodies/body-and-file" "agent-docs/calls.json"
+
+t "services are not part of the body"
+new_ext; add_call POST /v1/bodies/keyed; add_call POST /v1/bodies/file-and-service; run
+holds '(.calls[3] | has("body") | not) and .calls[4].body == {file:"file"}'
+
+t "nested lists, a list of itself and a key-value pair"
+new_ext; add_call POST /v1/bodies/lists; run
+holds '.calls[3].body == {menu:[[["object"]]], grid:[[{id:"string"}]], pair:{key:"string", value:{id:"string"}}}'
+
+t "a list of objects in the query gives no parameter"
+new_ext; add_call GET /v1/bodies/query-list; run; holds '[.calls[3].parameters[].name] == ["text"]'
+
+t "notes reach nested fields and the items of lists"
+new_ext; add_call POST /v1/bodies/nested
+edit agent-docs/calls.json '.calls[3].body = {"name":"A.", "spec.status":"B.", "spec.tags":"C.", "spec.deep.status":"D.", "parts.id":"E."}'; run
+holds '.calls[3].body | [.name, .spec.status, .spec.tags[0], .spec.deep.status, .parts[0].id]
+       == ["string: A.", "string: B.", "string: C.", "string: D.", "string: E."]'
+
+t "a note on an unknown nested field or on an object fails and names the path"
+res=""
+for path in spec.nope nope.status name.status labels.team parts.nope spec spec.deep parts labels spec.deep.parent; do
+  new_ext; add_call POST /v1/bodies/nested; edit agent-docs/calls.json --arg p "$path" '.calls[3].body = {($p):"x"}'; run
+  if [ "$RC" != 1 ] || ! grep -q "^ERROR: agent-docs/calls.json: .*'$path'" <<<"$ERR"; then res="$res [$path: rc=$RC err=$ERR]"; fi
+done
+if [ -z "$res" ]; then ok; else bad "$res"; fi
+
+t "a note below the third level fails and says so"
+new_ext; add_call POST /v1/bodies/nested; edit agent-docs/calls.json '.calls[3].body = {"spec.deep.parent.status":"x"}'; run
+refused_once "'spec.deep.parent.status'" "three levels"
+
+t "a call that two actions answer fails"
+new_ext; add_call GET '/v1/matches/over/{id}'; run; refused_once "GET /v1/matches/over/{id}" "agent-docs/calls.json"
+
+t "one action with the same route twice is one call"
+new_ext; add_call GET /v1/matches/same; run; holds '.calls | length == 4'
+
+t "classes that ASP.NET does not serve are left out"
+new_ext; add_call GET /v1/nope; run
+if grep -q "not-served" <<<"$ERR"; then bad "$ERR"; else refused "GET /v1/nope"; fi
+
 t "adminOnly needs every allowed role to be an administrator"
 new_ext; add_call DELETE /v1/Rules/admins; add_call DELETE /v1/Rules/everyone; run
 holds '.calls[3].adminOnly == true and .calls[4].adminOnly == false'
@@ -147,8 +206,28 @@ new_ext; edit agent-docs/calls.json '.calls[0].returs = "x"'; run; refused "'ret
 t "a note on a field that does not exist fails"
 new_ext; edit agent-docs/calls.json '.calls[1].body = {statuss:"x"}'; run; refused "'statuss'" "agent-docs/calls.json"
 
-t "a note on an object field fails"
-new_ext; edit agent-docs/calls.json '.calls[1].body = {parent:"x"}'; run; refused "'parent'" "agent-docs/calls.json"
+t "a note without text fails, in body and in query"
+new_ext; edit agent-docs/calls.json '.calls[0].query = {page:null} | .calls[1].body = {status:null}'; run
+refused "'page'" "'status'" "agent-docs/calls.json"
+
+t "query that names a path parameter fails"
+new_ext; edit agent-docs/calls.json '.calls[0].query = {workspaceid:"x"}'; run; refused_once "'workspaceid'" "agent-docs/calls.json"
+
+t "query keys that differ only in case fail"
+new_ext; edit agent-docs/calls.json '.calls[0].query = {page:"x", Page:"y"}'; run; refused_once "'Page'" "agent-docs/calls.json"
+
+t "a manifest with the same key twice fails"
+new_ext; printf '{"id":"a","id":"b","name":"Fixture","version":"0.2.0"}' > "$EXT/manifest.json"; run; refused_once "manifest.json" "id"
+
+t "a manifest that is not an object fails"
+new_ext; echo '[]' > "$EXT/manifest.json"; run; refused_once "manifest.json"
+
+t "a missing inputs.txt fails"
+new_ext; mv "$INPUTS" "$TMP/kept"; run; mv "$TMP/kept" "$INPUTS"; refused_once "inputs.txt"
+
+t "a missing reference fails and is named"
+new_ext; cp "$INPUTS" "$TMP/kept"; grep -v 'Microsoft.AspNetCore.Mvc.Core.dll' "$TMP/kept" > "$INPUTS"; run; mv "$TMP/kept" "$INPUTS"
+refused_once "Microsoft.AspNetCore.Mvc.Core"
 
 t "the same call twice fails"
 new_ext; edit agent-docs/calls.json '.calls += [.calls[0]]'; run; refused "GET $THINGS" "agent-docs/calls.json"
@@ -175,6 +254,10 @@ if [ -z "$res" ]; then ok; else bad "$res"; fi
 
 t "a summary on two lines becomes one"
 new_ext; printf '# Fixture\n\nTracks\nthings.\n\nMore.\n' > "$EXT/agent-docs/guide.md"; run; holds '.summary == "Tracks things."'
+
+t "HTML comments are not the summary"
+new_ext; printf '<!-- Note to\n\nthe author. -->\n# Fixture\n\n<!-- More. -->\nTracks things.\n' > "$EXT/agent-docs/guide.md"; run
+holds '.summary == "Tracks things."'
 
 t "a long summary is cut with a warning"
 new_ext; printf '# Fixture\n\n%0400d\n' 0 > "$EXT/agent-docs/guide.md"; run

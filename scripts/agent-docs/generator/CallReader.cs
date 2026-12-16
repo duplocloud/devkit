@@ -6,7 +6,9 @@ namespace AgentDocs;
 
 internal sealed record Parameter(string Name, string In, JsonNode Type, bool Required);
 
-internal sealed record Call(string Method, string Path, bool AdminOnly, IReadOnlyList<Parameter> Parameters, JsonNode? Body);
+/// <summary>Action is the C# method. Problem says why the call cannot be described, or is null.</summary>
+internal sealed record Call(
+    string Method, string Path, string Action, bool AdminOnly, IReadOnlyList<Parameter> Parameters, JsonNode? Body, string? Problem);
 
 /// <summary>Finds the API calls of a compiled extension. Reads it as data and never runs it.</summary>
 internal static partial class CallReader
@@ -18,12 +20,14 @@ internal static partial class CallReader
     public static IReadOnlyList<Call> Read(string[] inputs)
     {
         using var context = new MetadataLoadContext(new PathAssemblyResolver(inputs.DistinctBy(Path.GetFileName)));
-        return context.LoadFromAssemblyPath(inputs[0]).GetTypes()
-            .Where(type => type.IsClass && !type.IsAbstract && Chain(type).Any(t => t.FullName == Mvc + "ControllerBase"))
-            .SelectMany(ReadController)
-            .DistinctBy(call => (call.Method, call.Path.ToLowerInvariant()))
-            .ToList();
+        return context.LoadFromAssemblyPath(inputs[0]).GetTypes().Where(IsServed).SelectMany(ReadController).ToList();
     }
+
+    // The same rules as ASP.NET. IsPublic is false for a class inside another class.
+    private static bool IsServed(Type type) =>
+        type.IsClass && type.IsPublic && !type.IsAbstract && !type.ContainsGenericParameters
+        && Chain(type).Any(t => t.FullName == Mvc + "ControllerBase")
+        && Chain(type).All(t => t.Find(Mvc + "NonControllerAttribute") == null);
 
     private static IEnumerable<Call> ReadController(Type controller)
     {
@@ -38,13 +42,16 @@ internal static partial class CallReader
             if (levels.FirstOrDefault(m => Actions(m).Any()) is not { } source) continue;
 
             var adminMethod = levels.Any(NeedsAdmin);
+            var action = $"{controller.Name}.{method.Name}({string.Join(", ", ParameterTypes(method).Select(type => type.Name))})";
+            var seen = new HashSet<(string, string)>();
             foreach (var (verb, route) in Actions(source))
             foreach (var prefix in prefixes)
             {
                 var path = FullPath(prefix, route, controller, method);
-                var (parameters, body) = ReadInput(levels, path);
+                if (!seen.Add((verb, path.ToLowerInvariant()))) continue;
+                var (parameters, body, problem) = ReadInput(levels, path);
                 var admin = adminController || adminMethod || path.Contains("/admin/", StringComparison.OrdinalIgnoreCase);
-                yield return new Call(verb, path, admin, parameters, body);
+                yield return new Call(verb, path, action, admin, parameters, body, problem);
             }
         }
     }
@@ -58,18 +65,19 @@ internal static partial class CallReader
     private static IEnumerable<MethodInfo> WithOverridden(MethodInfo method)
     {
         yield return method;
-        var names = ParameterNames(method);
+        // By type and not by name: an override can rename its parameters.
+        var types = ParameterTypes(method).ToList();
         foreach (var type in Chain(method.DeclaringType!).Skip(1))
         {
             if (!method.IsVirtual || method.Attributes.HasFlag(MethodAttributes.NewSlot)) yield break;
             var overridden = type.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
-                .FirstOrDefault(m => m.Name == method.Name && ParameterNames(m).SequenceEqual(names));
+                .FirstOrDefault(m => m.Name == method.Name && ParameterTypes(m).SequenceEqual(types));
             if (overridden == null) continue;
             yield return method = overridden;
         }
     }
 
-    private static IEnumerable<string?> ParameterNames(MethodInfo method) => method.GetParameters().Select(p => p.Name);
+    private static IEnumerable<Type> ParameterTypes(MethodInfo method) => method.GetParameters().Select(p => p.ParameterType);
 
     private static List<string> Routes(MemberInfo member) =>
         member.FindAll(Mvc + "RouteAttribute").Select(a => a.FirstArgument() ?? "").ToList();
@@ -106,22 +114,22 @@ internal static partial class CallReader
     [GeneratedRegex(@"\{\*{0,2}([^{}:=?*]+)(?:[:=?](?:[^{}]|\{\{|\}\})*)?\}")]
     private static partial Regex RouteParameter();
 
-    private static (List<Parameter> Parameters, JsonNode? Body) ReadInput(List<MethodInfo> levels, string path)
+    private static (List<Parameter> Parameters, JsonNode? Body, string? Problem) ReadInput(List<MethodInfo> levels, string path)
     {
         var pathNames = RouteParameter().Matches(path).Select(match => match.Groups[1].Value).ToList();
         var pathTypes = new Dictionary<string, JsonNode>(StringComparer.OrdinalIgnoreCase);
         var others = new List<Parameter>();
         var form = new JsonObject();
-        (string Name, JsonNode Shape)? body = null;
+        var bodies = new List<(string Name, JsonNode Shape, bool Marked)>();
 
         foreach (var parameter in levels[0].GetParameters())
         {
             var type = parameter.ParameterType;
             // ASP.NET also reads a parameter's attributes from the overridden methods.
             var attributes = levels.SelectMany(m => m.GetParameters()[parameter.Position].GetCustomAttributesData()).ToList();
-            if (type.FullName == "System.Threading.CancellationToken" || attributes.Any(a => a.Is(Mvc + "FromServicesAttribute"))) continue;
-
             var from = attributes.FirstOrDefault(a => a.AttributeType.FullName!.StartsWith(Mvc + "From", StringComparison.Ordinal));
+            if (type.FullName == "System.Threading.CancellationToken" || IsService(type, from, attributes)) continue;
+
             var name = from?.Named("Name") ?? parameter.Name!;
             var source = from?.AttributeType.Name ?? InferSource(type, name, pathNames);
             switch (source)
@@ -145,18 +153,31 @@ internal static partial class CallReader
                     form[name] = JsonShape.Of(type);
                     break;
                 case "FromBodyAttribute":
-                    body = (name, JsonShape.Of(type));
+                    bodies.Add((name, JsonShape.Of(type), from != null));
                     break;
             }
         }
 
         var fromPath = pathNames.Select(name => new Parameter(name, "path", pathTypes.GetValueOrDefault(name) ?? "string", true));
         List<Parameter> parameters = [.. fromPath, .. others];
-        if (form.Count == 0) return (parameters, body?.Shape);
-        // A request has one body, so an object next to form fields is sent as a form field too.
-        if (body is { } field) form[field.Name] = field.Shape;
-        return (parameters, form);
+        // ASP.NET takes an object without an attribute from the services when it can, so [FromBody] wins.
+        var marked = bodies.Any(b => b.Marked);
+        if (marked) bodies.RemoveAll(b => !b.Marked);
+        var names = bodies.Select(b => b.Name).Concat(marked ? form.Select(field => field.Key) : []).ToList();
+        if (names.Count > 1)
+            return (parameters, null, $"the method reads more than one body: {string.Join(", ", names)}. Mark services with [FromServices]");
+
+        if (form.Count == 0) return (parameters, bodies.FirstOrDefault().Shape, null);
+        // An object next to form fields is sent as a form field too.
+        foreach (var (name, shape, _) in bodies) form[name] = shape;
+        return (parameters, form, null);
     }
+
+    // JSON cannot become an interface, unless it is a list or a dictionary, so one without an attribute is a service.
+    private static bool IsService(Type type, CustomAttributeData? from, List<CustomAttributeData> attributes) =>
+        attributes.Any(a => a.Is(Mvc + "FromServicesAttribute")
+            || a.Is("Microsoft.Extensions.DependencyInjection.FromKeyedServicesAttribute"))
+        || (from == null && type.IsInterface && !JsonShape.IsFile(type) && !JsonShape.IsDictionary(type) && JsonShape.ItemType(type) == null);
 
     private static string InferSource(Type type, string name, List<string> pathNames) =>
         pathNames.Contains(name, StringComparer.OrdinalIgnoreCase) ? "FromRouteAttribute"
@@ -165,8 +186,9 @@ internal static partial class CallReader
         : "FromBodyAttribute";
 
     // A property's default value is not in the metadata, so only [Required] makes one required.
+    // A list or dictionary has no fixed names to show; calls.json adds those.
     private static IEnumerable<Parameter> QueryProperties(Type type) =>
-        from property in JsonShape.WritableProperties(type)
+        from property in JsonShape.ItemType(type) == null ? JsonShape.WritableProperties(type) : []
         where !JsonShape.IsDictionary(property.PropertyType)
         let name = property.Find(Mvc + "FromQueryAttribute")?.Named("Name") ?? JsonShape.CamelCase(property.Name)
         select new Parameter(name, "query", JsonShape.Of(property.PropertyType), HasRequired(property.GetCustomAttributesData()));

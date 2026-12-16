@@ -2,11 +2,12 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 
 namespace AgentDocs;
 
 /// <summary>Joins the calls in the code with guide.md and calls.json, and writes the docs of the current version.</summary>
-internal sealed class DocsWriter(string extensionDir, string workDir)
+internal sealed partial class DocsWriter(string extensionDir, string workDir)
 {
     private const string GuideFile = "agent-docs/guide.md";
     private const string CallsFile = "agent-docs/calls.json";
@@ -20,7 +21,7 @@ internal sealed class DocsWriter(string extensionDir, string workDir)
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
     };
 
-    private static readonly JsonSerializerOptions WriteOptions = new()
+    private static readonly JsonSerializerOptions WriteOptions = new(JsonSerializerOptions.Default)
     {
         WriteIndented = true,
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
@@ -78,7 +79,7 @@ internal sealed class DocsWriter(string extensionDir, string workDir)
 
     private static string Summary(string guide)
     {
-        var lines = guide.Split('\n').Select(line => line.Trim())
+        var lines = HtmlComment().Replace(guide, "").Split('\n').Select(line => line.Trim())
             .SkipWhile(line => line.Length == 0 || line.StartsWith('#'))
             .TakeWhile(line => line.Length > 0 && !line.StartsWith('#'));
         var summary = string.Join(' ', lines);
@@ -91,6 +92,9 @@ internal sealed class DocsWriter(string extensionDir, string workDir)
         if (char.IsHighSurrogate(summary[end - 1])) end--; // Never cut a character in half.
         return summary[..end] + "…";
     }
+
+    [GeneratedRegex(@"<!--.*?(-->|\z)", RegexOptions.Singleline)]
+    private static partial Regex HtmlComment();
 
     private JsonArray DescribedCalls(IReadOnlyList<Call> calls)
     {
@@ -109,8 +113,16 @@ internal sealed class DocsWriter(string extensionDir, string workDir)
                 continue;
             }
             var name = $"{note!.Method!.ToUpperInvariant()} {note.Path}";
-            var call = calls.FirstOrDefault(c => name.Equals($"{c.Method} {c.Path}", StringComparison.OrdinalIgnoreCase));
-            if (call == null) unknown.Add(name);
+            var matches = calls.Where(c => name.Equals(NameOf(c), StringComparison.OrdinalIgnoreCase)).ToList();
+            if (matches.Count == 0)
+            {
+                unknown.Add(name);
+                continue;
+            }
+            var call = matches[0];
+            var actions = string.Join(", ", matches.Select(c => c.Action));
+            if (matches.Count > 1) errors.Add($"{CallsFile}: {name}: more than one method answers it: {actions}");
+            else if (call.Problem != null) errors.Add($"{CallsFile}: {name}: {call.Problem}");
             else if (!seen.Add(call)) errors.Add($"{CallsFile}: {name} is listed twice");
             else described.Add(Describe(call, note, errors));
         }
@@ -118,11 +130,13 @@ internal sealed class DocsWriter(string extensionDir, string workDir)
         if (unknown.Count > 0)
         {
             var known = calls.OrderBy(c => c.Path, StringComparer.Ordinal).ThenBy(c => c.Method, StringComparer.Ordinal)
-                .Select(c => $"\n  {c.Method} {c.Path}");
+                .Select(NameOf).Distinct().Select(name => $"\n  {name}");
             errors.Add($"{CallsFile}: not in the code: {string.Join(", ", unknown)}. The code has:{string.Concat(known)}");
         }
         return errors.Count == 0 ? described : throw new DocsException([.. errors]);
     }
+
+    private static string NameOf(Call call) => $"{call.Method} {call.Path}";
 
     private static string[] MissingFields(CallNote? note) =>
         new[] { ("method", note?.Method), ("path", note?.Path), ("description", note?.Description) }
@@ -138,16 +152,24 @@ internal sealed class DocsWriter(string extensionDir, string workDir)
             ["changesData"] = note.ChangesData ?? call.Method is not ("GET" or "HEAD"),
             ["adminOnly"] = call.AdminOnly,
         };
-        var parameters = DescribeParameters(call, note.Query ?? []);
+        var parameters = DescribeParameters(call, note.Query ?? [], errors);
         if (parameters.Count > 0) docs["parameters"] = parameters;
         if (DescribeBody(call, note.Body ?? [], errors) is { } body) docs["body"] = body;
         if (note.Returns != null) docs["returns"] = note.Returns;
         return docs;
     }
 
-    private static JsonArray DescribeParameters(Call call, Dictionary<string, string> query)
+    private static JsonArray DescribeParameters(Call call, Dictionary<string, string?> query, List<string> errors)
     {
-        var added = new Dictionary<string, string>(query, StringComparer.OrdinalIgnoreCase);
+        var added = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (name, text) in query)
+        {
+            var error = string.IsNullOrWhiteSpace(text) ? "has no text"
+                : call.Parameters.Any(p => p.In == "path" && p.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) ? "is part of the path"
+                : added.TryAdd(name, text) ? null : "is there twice; upper and lower case are the same";
+            if (error != null) errors.Add($"{CallsFile}: {NameOf(call)}: query '{name}' {error}");
+        }
+
         var parameters = new JsonArray();
         foreach (var parameter in call.Parameters)
         {
@@ -173,31 +195,41 @@ internal sealed class DocsWriter(string extensionDir, string workDir)
     }
 
     /// <summary>The body's shape, with each note after the type of its field.</summary>
-    private static JsonNode? DescribeBody(Call call, Dictionary<string, string> notes, List<string> errors)
+    private static JsonNode? DescribeBody(Call call, Dictionary<string, string?> notes, List<string> errors)
     {
         var body = call.Body?.DeepClone();
         foreach (var (field, text) in notes)
         {
-            JsonNode? shape = null;
-            (body as JsonObject)?.TryGetPropertyValue(field, out shape);
-            switch (shape)
-            {
-                case JsonValue value:
-                    body![field] = $"{value}: {text}";
-                    break;
-                case JsonArray items when items[0] is JsonValue value:
-                    body![field] = new JsonArray($"{value}: {text}");
-                    break;
-                case null:
-                    errors.Add($"{CallsFile}: {call.Method} {call.Path}: the body has no field '{field}'");
-                    break;
-                default:
-                    errors.Add($"{CallsFile}: {call.Method} {call.Path}: '{field}' holds an object and cannot have a note; use the description");
-                    break;
-            }
+            if (AddNote(body, field, text) is { } error) errors.Add($"{CallsFile}: {NameOf(call)}: {error}");
         }
         return body;
     }
+
+    /// <summary>Adds a note at a path such as spec.status, through objects and lists. Returns what is wrong, or null.</summary>
+    private static string? AddNote(JsonNode? body, string path, string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return $"body '{path}' has no text";
+        var steps = path.Split('.');
+        var node = WithoutLists(body);
+        for (var i = 0; i < steps.Length; i++)
+        {
+            JsonNode? next = null;
+            if (node is JsonObject fields && fields.TryGetPropertyValue(steps[i], out next)) node = WithoutLists(next);
+            else if (i >= JsonShape.MaxLevels && IsObject(node)) return $"body '{path}' is below the three levels that the docs show";
+            else return $"the body has no field '{path}'";
+        }
+        if (IsObject(node)) return $"body '{path}' is an object; write the note on its fields or in the description";
+        node!.ReplaceWith($"{node}: {text}");
+        return null;
+    }
+
+    private static JsonNode? WithoutLists(JsonNode? node)
+    {
+        while (node is JsonArray list) node = list[0];
+        return node;
+    }
+
+    private static bool IsObject(JsonNode? node) => node is JsonObject || node?.ToString() == "object";
 
     private static string ManifestText(JsonObject manifest, string key) =>
         manifest[key] is JsonValue value && value.TryGetValue(out string? text) && text.Length > 0
@@ -208,9 +240,12 @@ internal sealed class DocsWriter(string extensionDir, string workDir)
     {
         try
         {
-            return JsonSerializer.Deserialize<T>(ReadFile(file), ReadOptions) ?? throw new DocsException($"{file} is empty");
+            var value = JsonSerializer.Deserialize<T>(ReadFile(file), ReadOptions) ?? throw new DocsException($"{file} is empty");
+            // A JsonObject finds a key that is there twice only when it is first used.
+            if (value is JsonObject json) _ = json.Count;
+            return value;
         }
-        catch (JsonException e)
+        catch (Exception e) when (e is JsonException or ArgumentException)
         {
             throw new DocsException($"{file}: {e.Message}");
         }
@@ -227,6 +262,6 @@ internal sealed class DocsWriter(string extensionDir, string workDir)
     private sealed record CallNotes(List<CallNote?>? Calls);
 
     private sealed record CallNote(
-        string? Method, string? Path, string? Description, Dictionary<string, string>? Query, Dictionary<string, string>? Body,
+        string? Method, string? Path, string? Description, Dictionary<string, string?>? Query, Dictionary<string, string?>? Body,
         string? Returns, bool? ChangesData);
 }

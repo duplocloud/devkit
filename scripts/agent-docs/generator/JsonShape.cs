@@ -7,19 +7,26 @@ namespace AgentDocs;
 /// <summary>Shows what a type looks like in JSON: type names for values, [x] for lists, and an object per class.</summary>
 internal static class JsonShape
 {
-    private const int MaxLevels = 3;
+    /// <summary>Objects inside objects, and lists directly inside lists.</summary>
+    public const int MaxLevels = 3;
     private const string Serialization = "System.Text.Json.Serialization.";
 
     public static JsonNode Of(Type type) => Of(type, 1);
 
-    private static JsonNode Of(Type type, int level)
+    private static JsonNode Of(Type type, int level, int lists = 0)
     {
         type = WithoutNullable(type);
         if (Scalar(type) is { } name) return name;
         if (IsFormFile(type)) return "file";
         if (type.FullName == "System.Object" || IsJsonNode(type) || IsDictionary(type)) return "object";
-        if (ItemType(type) is { } item) return new JsonArray(Of(item, level));
+        // A list can hold itself: class Menu : List<Menu>.
+        if (ItemType(type) is { } item) return lists < MaxLevels ? new JsonArray(Of(item, level, lists + 1)) : "object";
         if (level > MaxLevels) return "object";
+        if (type.IsGenericType && type.GetGenericTypeDefinition().FullName == "System.Collections.Generic.KeyValuePair`2")
+        {
+            var pair = type.GetGenericArguments();
+            return new JsonObject { ["key"] = Of(pair[0], level + 1), ["value"] = Of(pair[1], level + 1) };
+        }
 
         var shape = new JsonObject();
         foreach (var property in WritableProperties(type).Where(p => !IsIgnored(p)))
@@ -74,7 +81,8 @@ internal static class JsonShape
         type.Namespace is "System.Text.Json.Nodes" or "Newtonsoft.Json.Linq"
         || type.FullName is "System.Text.Json.JsonElement" or "System.Text.Json.JsonDocument";
 
-    private static Type? ItemType(Type type) =>
+    /// <summary>The type of the items when this is a list, else null.</summary>
+    public static Type? ItemType(Type type) =>
         Interfaces(type).FirstOrDefault(i => i.IsGenericType && i.GetGenericTypeDefinition().FullName == "System.Collections.Generic.IEnumerable`1")
             ?.GetGenericArguments()[0];
 
