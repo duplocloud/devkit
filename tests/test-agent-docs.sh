@@ -169,6 +169,16 @@ t "an object without an attribute next to a form file fails"
 new_ext; add_call POST /v1/bodies/object-and-file; run
 refused_once "POST /v1/bodies/object-and-file" "thing" "[FromServices]" "[FromForm]" "agent-docs/calls.json"
 
+t "a generic [ModelBinder] joins the form"
+new_ext; add_call POST /v1/bodies/generic-binder; run; holds '.calls[3].body == {file:"file", thing:{id:"string"}}'
+
+t "a [ModelBinder] without a binder changes nothing: beside a form it fails, and an interface is a service"
+new_ext; add_call POST /v1/bodies/plain-binder-interface; run
+if [ "$RC" = 0 ] && jq -e '.calls[3] | has("body") | not' "$DOCS" >/dev/null; then
+  new_ext; add_call POST /v1/bodies/plain-binder; run
+  refused_once "POST /v1/bodies/plain-binder" "thing" "[FromServices]" "[FromForm]" "agent-docs/calls.json"
+else bad "rc=$RC err=$ERR docs=$(cat "$DOCS")"; fi
+
 t "nested lists, a list of itself and a key-value pair"
 new_ext; add_call POST /v1/bodies/lists; run
 holds '.calls[3].body == {menu:[[["object"]]], grid:[[{id:"string"}]], pair:{key:"string", value:{id:"string"}}}'
@@ -313,6 +323,16 @@ if [ "$RC" = 0 ] && [ "$(cat "$WORK/versions.txt")" = $'0.10.0\n0.10.0-rc.1\n0.9
    && [ "$(cat "$EXT/agent-docs/versions/0.9.0.json")" = "old 0.9.0" ] \
    && [ "$(cat "$EXT/agent-docs/versions/0.10.0.json")" = "old 0.10.0" ]; then ok
 else bad "rc=$RC out=$OUT err=$ERR versions=$(cat "$WORK/versions.txt" 2>/dev/null)"; fi
+
+t "a version that differs from a committed file only in case fails where the disk ignores case"
+new_ext; edit manifest.json '.version = "1.0.0-RC"'; mkdir "$EXT/agent-docs/versions"; echo old > "$EXT/agent-docs/versions/1.0.0-rc.json"
+if [ -e "$EXT/agent-docs/versions/1.0.0-RC.json" ]; then
+  run
+  if [ "$(cat "$EXT/agent-docs/versions/1.0.0-rc.json")" = old ]; then refused_once "'1.0.0-RC'" "1.0.0-rc.json"; else bad "changed the committed file: $OUT $ERR"; fi
+else
+  run
+  if [ "$RC" = 0 ] && [ "$(cat "$WORK/versions.txt")" = $'1.0.0-rc\n1.0.0-RC' ]; then ok; else bad "rc=$RC err=$ERR versions=$(cat "$WORK/versions.txt")"; fi
+fi
 
 # embed <csproj> <out-dir> <dotnet args…>: builds it with the docs of $EXT and the controller in $WORK.
 embed() {

@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Fixture;
@@ -68,7 +69,7 @@ public class RulesController : ControllerBase
     public IActionResult Form([FromForm] string title, [FromForm] Upload upload, List<IFormFile> more) => Ok();
 
     [HttpPost("with-files")]
-    public IActionResult WithFiles([ModelBinder] Thing thing, [FromForm] List<IFormFile> files) => Ok();
+    public IActionResult WithFiles([ModelBinder(typeof(AnyBinder))] Thing thing, [FromForm] List<IFormFile> files) => Ok();
 
     [HttpPost("shapes")]
     public IActionResult Shapes(Shapes shapes) => Ok();
@@ -147,7 +148,16 @@ public class BodiesController : ControllerBase
     public IActionResult Converted(IConverted shape) => Ok();
 
     [HttpPost("bound")]
-    public IActionResult Bound([ModelBinder] IBound shape) => Ok();
+    public IActionResult Bound([ModelBinder(BinderType = typeof(AnyBinder))] IBound shape) => Ok();
+
+    [HttpPost("generic-binder")]
+    public IActionResult GenericBinder([ModelBinder<AnyBinder>] Thing thing, IFormFile file) => Ok();
+
+    [HttpPost("plain-binder")]
+    public IActionResult PlainBinder([ModelBinder] Thing thing, IFormFile file) => Ok();
+
+    [HttpPost("plain-binder-interface")]
+    public IActionResult PlainBinderInterface([ModelBinder] IBound shape) => Ok();
 
     [HttpPost("loose-list")]
     public IActionResult LooseList(System.Collections.IList items) => Ok();
@@ -208,6 +218,11 @@ public static class Outer
         [HttpGet]
         public IActionResult Get() => Ok();
     }
+}
+
+public class AnyBinder : IModelBinder
+{
+    public Task BindModelAsync(ModelBindingContext context) => Task.CompletedTask;
 }
 
 public class Clock

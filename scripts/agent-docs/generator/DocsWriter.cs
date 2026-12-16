@@ -50,7 +50,12 @@ internal sealed partial class DocsWriter(string extensionDir, string workDir)
             Warn($"the docs have {text.Length} characters; over {MaxDocs} the agent may not see all of them. "
                 + $"Shorten {GuideFile} or {CallsFile}");
 
-        Save($"{VersionsDir}/{version}.json", text);
+        var file = $"{VersionsDir}/{version}.json";
+        // On a disk that ignores case, saving would overwrite the other version's file and keep its name.
+        if (File.Exists(Path.Combine(extensionDir, file)) && !WrittenVersions().Contains(version))
+            throw new DocsException($"manifest.json: version '{version}' differs only in case from a file that is already there: "
+                + $"{VersionsDir}/{WrittenVersions().First(v => v.Equals(version, StringComparison.OrdinalIgnoreCase))}.json");
+        Save(file, text);
         Directory.CreateDirectory(workDir);
         var versions = WrittenVersions().ToList();
         File.WriteAllText(Path.Combine(workDir, "versions.txt"), string.Concat(versions.Select(v => v + "\n")));

@@ -170,7 +170,7 @@ internal static partial class CallReader
         if (form.Count == 0) return (parameters, bodies.FirstOrDefault().Shape, null);
         // Next to a form, ASP.NET refuses an object without an attribute or takes it from the services.
         if (bodies.FirstOrDefault(b => !b.Bound).Name is { } plain)
-            return (parameters, null, $"the method reads a form, and '{plain}' has no attribute. Mark it with [FromServices] or [FromForm]");
+            return (parameters, null, $"the method reads a form, and no attribute says where '{plain}' comes from. Mark it with [FromServices] or [FromForm]");
         foreach (var (name, shape, _, _) in bodies) form[name] = shape;
         return (parameters, form, null);
     }
@@ -182,8 +182,12 @@ internal static partial class CallReader
         || (from == null && type.IsInterface && !JsonShape.IsFile(type) && !JsonShape.IsEnumerable(type)
             && !JsonShape.HasJsonRules(type) && !HasBinder(type, attributes));
 
+    // ASP.NET reads an object with a plain [ModelBinder] from the JSON body, as if the attribute were not there.
     private static bool HasBinder(Type type, List<CustomAttributeData> attributes) =>
-        attributes.Concat(type.GetCustomAttributesData()).Any(a => a.Is(Mvc + "ModelBinderAttribute"));
+        attributes.Concat(type.GetCustomAttributesData()).Any(a =>
+            a.AttributeType.FullName!.StartsWith(Mvc + "ModelBinderAttribute`1", StringComparison.Ordinal)
+            || (a.Is(Mvc + "ModelBinderAttribute")
+                && a.ConstructorArguments.Concat(a.NamedArguments.Select(named => named.TypedValue)).Any(argument => argument.Value is Type)));
 
     private static string InferSource(Type type, string name, List<string> pathNames) =>
         pathNames.Contains(name, StringComparer.OrdinalIgnoreCase) ? "FromRouteAttribute"
