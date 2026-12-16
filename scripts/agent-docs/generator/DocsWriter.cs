@@ -215,13 +215,18 @@ internal sealed partial class DocsWriter(string extensionDir, string workDir)
         {
             JsonNode? next = null;
             if (node is JsonObject fields && fields.TryGetPropertyValue(steps[i], out next)) node = WithoutLists(next);
-            else if (i >= JsonShape.MaxLevels && IsObject(node)) return $"body '{path}' is below the three levels that the docs show";
+            else if (node is JsonValue && IsObject(node)) return $"body '{path}': {NotShown(string.Join('.', steps[..i]), i)}";
             else return $"the body has no field '{path}'";
         }
         if (IsObject(node)) return $"body '{path}' is an object; write the note on its fields or in the description";
         node!.ReplaceWith($"{node}: {text}");
         return null;
     }
+
+    // Both look the same in the shape: an object below the last level, and a dictionary or free JSON.
+    private static string NotShown(string parent, int level) => level < JsonShape.MaxLevels
+        ? $"'{parent}' is a dictionary or free JSON and has no fixed fields"
+        : $"'{parent}' is a dictionary or free JSON and has no fixed fields, or its fields are below the three levels that the docs show";
 
     private static JsonNode? WithoutLists(JsonNode? node)
     {
@@ -240,15 +245,33 @@ internal sealed partial class DocsWriter(string extensionDir, string workDir)
     {
         try
         {
-            var value = JsonSerializer.Deserialize<T>(ReadFile(file), ReadOptions) ?? throw new DocsException($"{file} is empty");
-            // A JsonObject finds a key that is there twice only when it is first used.
-            if (value is JsonObject json) _ = json.Count;
-            return value;
+            var text = ReadFile(file);
+            using var document = JsonDocument.Parse(text);
+            // The serializer would keep only the last one.
+            if (RepeatedKey(document.RootElement, "") is { } key) throw new DocsException($"{file}: {key} is there twice");
+            return JsonSerializer.Deserialize<T>(text, ReadOptions) ?? throw new DocsException($"{file} is empty");
         }
-        catch (Exception e) when (e is JsonException or ArgumentException)
+        catch (JsonException e)
         {
             throw new DocsException($"{file}: {e.Message}");
         }
+    }
+
+    /// <summary>The place of the first key that an object holds twice, such as calls[1].body.status, or null.</summary>
+    private static string? RepeatedKey(JsonElement element, string place)
+    {
+        if (element.ValueKind == JsonValueKind.Array)
+            return element.EnumerateArray().Select((item, index) => RepeatedKey(item, $"{place}[{index}]")).FirstOrDefault(key => key != null);
+        if (element.ValueKind != JsonValueKind.Object) return null;
+
+        var seen = new HashSet<string>();
+        foreach (var property in element.EnumerateObject())
+        {
+            var key = place.Length == 0 ? property.Name : $"{place}.{property.Name}";
+            if (!seen.Add(property.Name)) return key;
+            if (RepeatedKey(property.Value, key) is { } inner) return inner;
+        }
+        return null;
     }
 
     private string ReadFile(string file)

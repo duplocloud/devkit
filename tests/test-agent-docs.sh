@@ -157,6 +157,14 @@ t "services are not part of the body"
 new_ext; add_call POST /v1/bodies/keyed; add_call POST /v1/bodies/file-and-service; run
 holds '(.calls[3] | has("body") | not) and .calls[4].body == {file:"file"}'
 
+t "an interface that JSON or a binder can fill is the body"
+new_ext; for kind in polymorphic derived converted bound loose-list; do add_call POST "/v1/bodies/$kind"; done; run
+holds '[.calls[3:][].body] == [{name:"string"}, {name:"string"}, {name:"string"}, {name:"string"}, ["object"]]'
+
+t "an object without an attribute next to a form file fails"
+new_ext; add_call POST /v1/bodies/object-and-file; run
+refused_once "POST /v1/bodies/object-and-file" "thing" "[FromServices]" "[FromForm]" "agent-docs/calls.json"
+
 t "nested lists, a list of itself and a key-value pair"
 new_ext; add_call POST /v1/bodies/lists; run
 holds '.calls[3].body == {menu:[[["object"]]], grid:[[{id:"string"}]], pair:{key:"string", value:{id:"string"}}}'
@@ -181,6 +189,10 @@ if [ -z "$res" ]; then ok; else bad "$res"; fi
 t "a note below the third level fails and says so"
 new_ext; add_call POST /v1/bodies/nested; edit agent-docs/calls.json '.calls[3].body = {"spec.deep.parent.status":"x"}'; run
 refused_once "'spec.deep.parent.status'" "three levels"
+
+t "a note on a key of a dictionary fails and says so"
+new_ext; add_call POST /v1/bodies/nested; edit agent-docs/calls.json '.calls[3].body = {"labels.team":"x", "spec.labelled.labels.team":"x"}'; run
+if [ "$(grep -c "has no fixed fields" <<<"$ERR")" = 2 ]; then refused "'labels.team'" "'spec.labelled.labels.team'"; else bad "rc=$RC err=$ERR"; fi
 
 t "a call that two actions answer fails"
 new_ext; add_call GET '/v1/matches/over/{id}'; run; refused_once "GET /v1/matches/over/{id}" "agent-docs/calls.json"
@@ -209,6 +221,10 @@ new_ext; edit agent-docs/calls.json '.calls[1].body = {statuss:"x"}'; run; refus
 t "a note without text fails, in body and in query"
 new_ext; edit agent-docs/calls.json '.calls[0].query = {page:null} | .calls[1].body = {status:null}'; run
 refused "'page'" "'status'" "agent-docs/calls.json"
+
+t "the same key twice in calls.json fails and is located"
+new_ext; sed 's/"status": "One of/"status": "Old.", &/' "$FIXTURE/agent-docs/calls.json" > "$EXT/agent-docs/calls.json"; run
+refused_once "calls[1].body.status" "agent-docs/calls.json"
 
 t "query that names a path parameter fails"
 new_ext; edit agent-docs/calls.json '.calls[0].query = {workspaceid:"x"}'; run; refused_once "'workspaceid'" "agent-docs/calls.json"

@@ -120,7 +120,7 @@ internal static partial class CallReader
         var pathTypes = new Dictionary<string, JsonNode>(StringComparer.OrdinalIgnoreCase);
         var others = new List<Parameter>();
         var form = new JsonObject();
-        var bodies = new List<(string Name, JsonNode Shape, bool Marked)>();
+        var bodies = new List<(string Name, JsonNode Shape, bool Marked, bool Bound)>();
 
         foreach (var parameter in levels[0].GetParameters())
         {
@@ -153,7 +153,7 @@ internal static partial class CallReader
                     form[name] = JsonShape.Of(type);
                     break;
                 case "FromBodyAttribute":
-                    bodies.Add((name, JsonShape.Of(type), from != null));
+                    bodies.Add((name, JsonShape.Of(type), from != null, HasBinder(type, attributes)));
                     break;
             }
         }
@@ -168,16 +168,22 @@ internal static partial class CallReader
             return (parameters, null, $"the method reads more than one body: {string.Join(", ", names)}. Mark services with [FromServices]");
 
         if (form.Count == 0) return (parameters, bodies.FirstOrDefault().Shape, null);
-        // An object next to form fields is sent as a form field too.
-        foreach (var (name, shape, _) in bodies) form[name] = shape;
+        // Next to a form, ASP.NET refuses an object without an attribute or takes it from the services.
+        if (bodies.FirstOrDefault(b => !b.Bound).Name is { } plain)
+            return (parameters, null, $"the method reads a form, and '{plain}' has no attribute. Mark it with [FromServices] or [FromForm]");
+        foreach (var (name, shape, _, _) in bodies) form[name] = shape;
         return (parameters, form, null);
     }
 
-    // JSON cannot become an interface, unless it is a list or a dictionary, so one without an attribute is a service.
+    // An interface without an attribute is a service, unless it is a list or dictionary, or says how to fill it.
     private static bool IsService(Type type, CustomAttributeData? from, List<CustomAttributeData> attributes) =>
         attributes.Any(a => a.Is(Mvc + "FromServicesAttribute")
             || a.Is("Microsoft.Extensions.DependencyInjection.FromKeyedServicesAttribute"))
-        || (from == null && type.IsInterface && !JsonShape.IsFile(type) && !JsonShape.IsDictionary(type) && JsonShape.ItemType(type) == null);
+        || (from == null && type.IsInterface && !JsonShape.IsFile(type) && !JsonShape.IsEnumerable(type)
+            && !JsonShape.HasJsonRules(type) && !HasBinder(type, attributes));
+
+    private static bool HasBinder(Type type, List<CustomAttributeData> attributes) =>
+        attributes.Concat(type.GetCustomAttributesData()).Any(a => a.Is(Mvc + "ModelBinderAttribute"));
 
     private static string InferSource(Type type, string name, List<string> pathNames) =>
         pathNames.Contains(name, StringComparer.OrdinalIgnoreCase) ? "FromRouteAttribute"

@@ -68,7 +68,7 @@ public class RulesController : ControllerBase
     public IActionResult Form([FromForm] string title, [FromForm] Upload upload, List<IFormFile> more) => Ok();
 
     [HttpPost("with-files")]
-    public IActionResult WithFiles(Thing thing, [FromForm] List<IFormFile> files) => Ok();
+    public IActionResult WithFiles([ModelBinder] Thing thing, [FromForm] List<IFormFile> files) => Ok();
 
     [HttpPost("shapes")]
     public IActionResult Shapes(Shapes shapes) => Ok();
@@ -134,6 +134,24 @@ public class BodiesController : ControllerBase
     [HttpPost("file-and-service")]
     public IActionResult FileAndService(IFormFile file, IServiceProvider services) => Ok();
 
+    [HttpPost("object-and-file")]
+    public IActionResult ObjectAndFile(Thing thing, IFormFile file) => Ok();
+
+    [HttpPost("polymorphic")]
+    public IActionResult Polymorphic(IPolymorphic shape) => Ok();
+
+    [HttpPost("derived")]
+    public IActionResult Derived(IDerived shape) => Ok();
+
+    [HttpPost("converted")]
+    public IActionResult Converted(IConverted shape) => Ok();
+
+    [HttpPost("bound")]
+    public IActionResult Bound([ModelBinder] IBound shape) => Ok();
+
+    [HttpPost("loose-list")]
+    public IActionResult LooseList(System.Collections.IList items) => Ok();
+
     [HttpPost("nested")]
     public IActionResult Nested(NewThing thing) => Ok();
 
@@ -197,6 +215,34 @@ public class Clock
     public string? Zone { get; set; }
 }
 
+[JsonPolymorphic]
+public interface IPolymorphic
+{
+    string? Name { get; set; }
+}
+
+[JsonDerivedType(typeof(Derived), "derived")]
+public interface IDerived
+{
+    string? Name { get; set; }
+}
+
+public class Derived : IDerived
+{
+    public string? Name { get; set; }
+}
+
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public interface IConverted
+{
+    string? Name { get; set; }
+}
+
+public interface IBound
+{
+    string? Name { get; set; }
+}
+
 public class NewThing
 {
     public string? Name { get; set; }
@@ -210,6 +256,12 @@ public class NewSpec
     public string? Status { get; set; }
     public List<string>? Tags { get; set; }
     public ThingPatch? Deep { get; set; }
+    public Labelled? Labelled { get; set; }
+}
+
+public class Labelled
+{
+    public Dictionary<string, string>? Labels { get; set; }
 }
 
 public class Menu : List<Menu>

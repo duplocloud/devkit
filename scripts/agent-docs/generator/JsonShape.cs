@@ -21,6 +21,7 @@ internal static class JsonShape
         if (type.FullName == "System.Object" || IsJsonNode(type) || IsDictionary(type)) return "object";
         // A list can hold itself: class Menu : List<Menu>.
         if (ItemType(type) is { } item) return lists < MaxLevels ? new JsonArray(Of(item, level, lists + 1)) : "object";
+        if (IsEnumerable(type)) return new JsonArray("object");
         if (level > MaxLevels) return "object";
         if (type.IsGenericType && type.GetGenericTypeDefinition().FullName == "System.Collections.Generic.KeyValuePair`2")
         {
@@ -50,6 +51,12 @@ internal static class JsonShape
         Interfaces(type).Any(i => i.FullName == "System.Collections.IDictionary"
             || (i.IsGenericType && i.GetGenericTypeDefinition().FullName is
                 "System.Collections.Generic.IDictionary`2" or "System.Collections.Generic.IReadOnlyDictionary`2"));
+
+    public static bool IsEnumerable(Type type) => Interfaces(type).Any(i => i.FullName == "System.Collections.IEnumerable");
+
+    /// <summary>True when attributes on the type tell the serializer how to read it, even when it is an interface.</summary>
+    public static bool HasJsonRules(Type type) => type.GetCustomAttributesData().Any(a => a.AttributeType.FullName is
+        Serialization + "JsonPolymorphicAttribute" or Serialization + "JsonDerivedTypeAttribute" or Serialization + "JsonConverterAttribute");
 
     /// <summary>Own properties first, then inherited ones. One that hides another counts once.</summary>
     public static IEnumerable<PropertyInfo> WritableProperties(Type type) =>
