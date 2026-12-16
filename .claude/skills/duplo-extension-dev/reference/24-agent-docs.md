@@ -101,6 +101,7 @@ The build fails when:
 
 - the manifest's `id` or `version` is not a plain name (a letter or digit first, then letters, digits, dot, dash and
   underscore), or its `name` is missing;
+- the `version` differs only in upper and lower case from a file in `versions/`, on a disk that ignores case, as on macOS;
 - the guide has no paragraph after the title, so there is no summary;
 - `calls.json` is missing, is not valid JSON, has no `calls`, or has a key it does not know or the same key twice;
 - a call has no `method`, `path` or `description`;
@@ -149,7 +150,8 @@ The build writes `agent-docs/versions/<version>.json` and ships every file in th
   the person who approves it sees what it changes. Reading commands may use a variable.
 - **Text that comes from a person goes through a quoted heredoc into `jq`**, as in
   `jq -Rs '{spec: {text: .}}' <<'END_TEXT' | curl … -d @-`, not between `'…'`. There, a quote in the text breaks the
-  command, and the text can run as one.
+  command, and the text can run as one. Pick an end word that does not occur in the text: a line that equals it closes
+  the heredoc, and the rest runs as commands.
 - **Never write secrets or customer data.** Every signed-in person can read the page, and the agent may repeat
   it in an answer. Use made-up examples.
 - The docs only inform. They grant nothing, and the server still checks every call.

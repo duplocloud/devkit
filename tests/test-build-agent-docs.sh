@@ -45,7 +45,10 @@ case "\$*" in
     [ -f "\$2" ] && mkdir -p "\$3/agent-docs/versions" && echo '{}' > "\$3/agent-docs/versions/0.1.0.json" \
       && echo '// controller' > "\$4/AgentDocsController.g.cs" && echo "WARNING: the docs are long" ;;
   *_sdkbaseline.csproj*) mkdir -p "\$out" && echo dll > "\$out/Duplo.Ai.Common.dll" ;;
-  build\ *) [ "\${STUB_NO_INPUTS:-}" = 1 ] || echo /ext.dll > "\$inputs" ;;
+  build\ *|msbuild\ *)
+    # dotnet build always ends with this summary; dotnet msbuild does not.
+    [ "\$1" != build ] || echo "Build succeeded."
+    [ "\${STUB_NO_INPUTS:-}" = 1 ] || echo /ext.dll > "\$inputs" ;;
   publish\ Duplo.Extension.HelloWorld.csproj*)
     for a in "\$@"; do case "\$a" in -p:AgentDocsSource=*) [ -f "\${a#*=}" ] || { echo "no controller at \$a" >&2; exit 1; } ;; esac; done
     mkdir -p "\$out" && echo dll > "\$out/Duplo.Ai.Common.dll" && echo dll > "\$out/Duplo.Extension.HelloWorld.dll" ;;
@@ -61,11 +64,13 @@ chmod +x "$TMP/bin/curl" "$TMP/bin/dotnet" "$TMP/bin/npm"
 export PATH="$TMP/bin:$PATH"
 
 # run_build <guide: none|template|ready> [env...]: builds a fresh copy of the sample. LOG and RC hold the result.
+# OLD_ZIP=1 leaves a bundle of an earlier build in dist/.
 run_build() {
   local guide="$1"; shift
   rm -rf "$EXT"; : > "$CALLS"
   cp -R samples/helloworld "$EXT"
   rm -rf "$EXT/dist" "$EXT/backend/obj" "$EXT/backend/bin" "$EXT/frontend/node_modules" "$EXT/frontend/dist"
+  [ -z "${OLD_ZIP:-}" ] || { mkdir "$EXT/dist"; echo old > "$EXT/dist/agent.zip"; }
   case "$guide" in
     none) rm -rf "$EXT/agent-docs" ;;
     ready) printf '# Hello world\n\nSays hello.\n' > "$EXT/agent-docs/guide.md" ;;
@@ -75,9 +80,8 @@ run_build() {
 }
 fail() { bad "${1:-} rc=$RC calls=$(cat "$CALLS") log=$(tail -8 <<<"$LOG")"; }
 
-compiles()    { grep '^dotnet build Duplo.Extension.HelloWorld.csproj ' "$CALLS"; }
+compiles()    { grep -E '^dotnet (ms)?build Duplo.Extension.HelloWorld.csproj ' "$CALLS"; }
 generators()  { grep 'agent-docs.dll ' "$CALLS"; }
-restores()    { grep '^dotnet restore Duplo.Extension.HelloWorld.csproj ' "$CALLS"; }
 publishes()   { grep '^dotnet publish Duplo.Extension.HelloWorld.csproj ' "$CALLS"; }
 # count <text>: how many lines of stdin hold it.
 count() { grep -cF -- "$1"; }
@@ -87,7 +91,7 @@ work_dir() { compiles | sed -nE 's|.* -p:AgentDocsInputs=([^ ]+)/inputs\.txt .*|
 warns_once() {
   [ "$RC" = 0 ] && [ -f "$EXT/dist/agent.zip" ] && [ "$(count WARNING <<<"$LOG")" = 1 ] && grep WARNING <<<"$LOG" | grep -qF -- "$1" \
     && [ -z "$(compiles)" ] && ! grep -q 'agent-docs\.\|AgentDocsSource' "$CALLS" && [ "$(publishes | wc -l | tr -d ' ')" = 1 ] \
-    && [ ! -e "$EXT/agent-docs/versions" ]
+    && [ ! -e "$EXT/agent-docs/versions" ] && ! grep -q 'import=.' "$CALLS"
 }
 
 echo "build agent docs:"
@@ -106,23 +110,24 @@ if [ "$RC" = 0 ] && grep -q "^::warning::$EXT.*agent-docs/guide.md" <<<"$LOG" &&
 
 t "with a guide: compile, generator, restore, publish, in this order"
 run_build ready
-order="$(sed -nE -e 's/^dotnet build Duplo.*/compile/p' -e 's/^dotnet publish .*agent-docs\.csproj.*/build-generator/p' \
+order="$(sed -nE -e 's/^dotnet (ms)?build Duplo.*/compile/p' -e 's/^dotnet publish .*agent-docs\.csproj.*/build-generator/p' \
   -e 's/^dotnet [^ ]*agent-docs\.dll .*/generate/p' -e 's/^dotnet (restore|publish) Duplo.*/\1/p' "$CALLS" | tr '\n' ' ')"
 if [ "$RC" = 0 ] && [ -f "$EXT/dist/agent.zip" ] && [ "$order" = "restore compile build-generator generate restore publish " ]
 then ok; else fail "order=$order"; fi
 
 t "the compile is in the AgentDocs configuration, without obfuscation, and writes outside backend/"
-if compiles | grep -F -- '-c AgentDocs ' | grep -F -- '-p:DuploObfuscate=false' | grep -F -- '-p:TargetFramework=net8.0' \
+if compiles | grep -F -- '-p:Configuration=AgentDocs ' | grep -F -- '-p:DuploObfuscate=false' | grep -F -- '-p:TargetFramework=net8.0' \
      | grep -F -- '-p:AgentDocsProject=Duplo.Extension.HelloWorld.csproj' | grep -qF -- "import=$ROOT/scripts/agent-docs/AgentDocs.targets" \
-   && [ "$(work_dir | cut -c1)" = / ] && compiles | grep -qF -- "-o $(work_dir)/bin" && [[ "$(work_dir)" != "$ROOT"/* ]]; then ok; else fail; fi
+   && [ "$(work_dir | cut -c1)" = / ] && compiles | grep -qF -- "-p:OutputPath=$(work_dir)/bin/" && [[ "$(work_dir)" != "$ROOT"/* ]]; then ok; else fail; fi
 
 t "the generator is built outside scripts/"
 if grep 'agent-docs.csproj' "$CALLS" | grep -F -- "--artifacts-path $(work_dir)/" | grep -qF -- "-o $(work_dir)/"; then ok; else fail; fi
 
 t "only the publish has the docs, with absolute paths"
-if publishes | grep -F -- "-p:CustomAfterMicrosoftCommonTargets=$ROOT/scripts/agent-docs/AgentDocs.targets" \
+if publishes | grep -F -- "import=$ROOT/scripts/agent-docs/AgentDocs.targets" \
      | grep -F -- "-p:AgentDocsSource=$(work_dir)/AgentDocsController.g.cs" | grep -F -- '-p:AgentDocsProject=Duplo.Extension.HelloWorld.csproj' \
-     | grep -qF -- "-p:AgentDocsVersions=$ROOT/$EXT/agent-docs/versions" && [ "$(count AgentDocsSource < "$CALLS")" = 1 ]; then ok; else fail; fi
+     | grep -qF -- "-p:AgentDocsVersions=$ROOT/$EXT/agent-docs/versions" && [ "$(count AgentDocsSource < "$CALLS")" = 1 ] \
+   && [ "$(count 'import=/' < "$CALLS")" = 2 ] && ! grep -qF -- '-p:CustomAfterMicrosoftCommonTargets' "$CALLS"; then ok; else fail; fi
 
 t "the baseline publish has no AgentDocs property"
 if grep _sdkbaseline "$CALLS" | grep -q publish && ! grep _sdkbaseline "$CALLS" | grep -q AgentDocs; then ok; else fail; fi
@@ -147,10 +152,25 @@ t "the compile uses the framework of the newest SDK"
 run_build ready DUPLO_SDK_VERSIONS=1.2.0,1.1.9
 if [ "$RC" = 0 ] && compiles | grep -F -- '-p:DuploSdkVersion=1.2.0 ' | grep -qF -- '-p:TargetFramework=net10.0 '; then ok; else fail; fi
 
+t "a pre-release is older than its release"
+run_build ready DUPLO_SDK_VERSIONS=1.2.0,1.2.0-rc.1
+if [ "$RC" = 0 ] && compiles | grep -qF -- '-p:DuploSdkVersion=1.2.0 '; then ok; else fail; fi
+
+t "a pre-release of a newer version is the newest"
+run_build ready DUPLO_SDK_VERSIONS=1.3.0-rc.1,1.2.0
+if [ "$RC" = 0 ] && compiles | grep -qF -- '-p:DuploSdkVersion=1.3.0-rc.1 '; then ok; else fail; fi
+
 t "a failing generator fails the build, with no bundle and no temp folder left"
 run_build ready STUB_GENERATOR_FAILS=1
 if [ "$RC" = 1 ] && grep -q "ERROR: agent-docs/calls.json" <<<"$LOG" && [ -z "$(find "$EXT/dist" -name agent.zip 2>/dev/null)" ] \
    && [ -z "$(publishes)" ] && [ -n "$(work_dir)" ] && [ ! -e "$(work_dir)" ]; then ok; else fail; fi
+
+t "a compile that worked prints no summary above the generator's error"
+if ! grep -q "Build succeeded" <<<"$LOG"; then ok; else fail; fi
+
+t "a failing generator leaves no bundle of an earlier build"
+OLD_ZIP=1 run_build ready STUB_GENERATOR_FAILS=1
+if [ "$RC" = 1 ] && [ ! -e "$EXT/dist/agent.zip" ]; then ok; else fail; fi
 
 t "a compile that wrote no inputs fails the build and says why"
 run_build ready STUB_NO_INPUTS=1

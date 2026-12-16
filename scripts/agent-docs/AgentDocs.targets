@@ -1,10 +1,16 @@
 <Project>
-  <!-- Imported with -p:CustomAfterMicrosoftCommonTargets, which also reaches referenced projects, so each part checks AgentDocsProject. -->
+  <!-- Imported through CustomAfterMicrosoftCommonTargets, which also reaches referenced projects, so each part checks AgentDocsProject. -->
   <Target Name="WriteAgentDocsInputs" AfterTargets="CoreCompile"
           Condition="'$(AgentDocsInputs)' != '' and '$(MSBuildProjectFile)' == '$(AgentDocsProject)'">
     <WriteLinesToFile File="$(AgentDocsInputs)" Overwrite="true"
                       Lines="@(IntermediateAssembly->'%(FullPath)');@(ReferencePath->'%(FullPath)')" />
   </Target>
+
+  <!-- The source is in a temp folder, whose name would otherwise change the DLL and the pdb in every build. -->
+  <PropertyGroup Condition="'$(AgentDocsSource)' != '' and '$(MSBuildProjectFile)' == '$(AgentDocsProject)'">
+    <PathMap Condition="'$(PathMap)' != ''">$(PathMap),</PathMap>
+    <PathMap>$(PathMap)$([System.IO.Path]::GetDirectoryName('$(AgentDocsSource)'))=/agent-docs</PathMap>
+  </PropertyGroup>
 
   <ItemGroup Condition="'$(AgentDocsSource)' != '' and '$(MSBuildProjectFile)' == '$(AgentDocsProject)'">
     <Compile Include="$(AgentDocsSource)" />

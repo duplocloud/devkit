@@ -358,6 +358,15 @@ for config in $frameworks; do
 done
 if [ -z "$res" ]; then ok; else bad "$res"; fi
 
+t "the folder of the generated source does not change the DLL or the pdb"
+mv "$WORK" "$TMP/moved"; res=""
+for folder in "$TMP/moved" "$WORK"; do
+  rm -rf "$TMP/src/shared/obj"; [ "$folder" = "$TMP/moved" ] || mv "$TMP/moved" "$WORK"
+  OUT="$(WORK="$folder" embed shared/Shared.csproj "$TMP/same-$(basename "$folder")" 2>&1)" || res="$OUT"
+done
+if [ -z "$res" ] && cmp "$TMP/same-moved/Shared.dll" "$TMP/same-work/Shared.dll" && cmp "$TMP/same-moved/Shared.pdb" "$TMP/same-work/Shared.pdb"
+then ok; else bad "$res"; fi
+
 t "the import writes no inputs for another project"
 if OUT="$(build_with_import "$TMP/src/shared/Shared.csproj" -p:AgentDocsProject=Fixture.csproj -p:AgentDocsInputs="$TMP/other.txt" 2>&1)" \
    && [ ! -e "$TMP/other.txt" ] && grep -q '/Fixture.dll$' <<<"$(head -1 "$INPUTS")"; then ok; else bad "$OUT"; fi

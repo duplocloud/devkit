@@ -340,8 +340,8 @@ build_one() {
   # publish that skips its own restore can only load what the restore resolved.
   ( cd "$DIR/backend" && dotnet restore "$(basename "$CSPROJ")" -p:TargetFramework="$tfm" -p:DuploSdkVersion="$sdk_ver" \
       "${OBFUSCATE_PROPS[@]}" \
-      && dotnet publish "$(basename "$CSPROJ")" --no-restore -c Release -o "$out/backend" -p:TargetFramework="$tfm" \
-           -p:DuploSdkVersion="$sdk_ver" "${OBFUSCATE_PROPS[@]}" "${AGENT_DOCS_PROPS[@]}" )
+      && CustomAfterMicrosoftCommonTargets="$AGENT_DOCS_IMPORT" dotnet publish "$(basename "$CSPROJ")" --no-restore \
+           -c Release -o "$out/backend" -p:TargetFramework="$tfm" -p:DuploSdkVersion="$sdk_ver" "${OBFUSCATE_PROPS[@]}" "${AGENT_DOCS_PROPS[@]}" )
 
   # The extension is hot-loaded into a child AssemblyLoadContext that serves the whole SDK closure from the host's
   # Default context, so those DLLs must not ship in the bundle (they only bloat it past the ingress limit). Compute
@@ -464,6 +464,8 @@ if [ "${#SDK_VERSIONS[@]}" -eq 0 ]; then
   rm -rf "$SDK_FEED" "$DIR/dist-sdk.zip"
   echo "    host SDK digest: $SDK_DIGEST"
 
+  # A failed docs step must not leave an older bundle for deploy-all.sh.
+  rm -rf "$DIR/dist"
   agent_docs_prepare "$DIR" "$CSPROJ" "$SDK_VER" "$(target_framework_for "$SDK_VER")"
   build_one "$SDK_VER" "$SDK_DIGEST" "$DIR/dist"
 else
@@ -473,8 +475,8 @@ else
   # Start from an empty dist/, as build_one does in host mode, so a host bundle or a per-version bundle from a
   # version no longer listed cannot survive and be deployed by deploy-all.sh.
   rm -rf "$DIR/dist"
-  # The docs are made once, with the newest SDK, and every bundle ships them.
-  NEWEST_SDK="$(printf '%s\n' "${SDK_VERSIONS[@]}" | sort -V | tail -1)"
+  # The docs are made once, with the newest SDK, and every bundle ships them. sort -V puts '~', not '-', before the release.
+  NEWEST_SDK="$(printf '%s\n' "${SDK_VERSIONS[@]}" | sed 's/-/~/' | sort -V | tail -1 | sed 's/~/-/')"
   agent_docs_prepare "$DIR" "$CSPROJ" "$NEWEST_SDK" "$(target_framework_for "$NEWEST_SDK")"
   for v in "${SDK_VERSIONS[@]}"; do
     build_one "$v" "" "$DIR/dist/sdk-$v"
