@@ -368,7 +368,7 @@ Adapt inside `extensions/<name>/` — rename `HelloWorld`→`<Name>` consistentl
   controller route, the `scope` values, menu↔route scope parity, and that the FE calls the admin route.
   Keep the setup route and `frontend.setup` (next section).
 - `agent-docs/guide.md` and `agent-docs/calls.json` — what the AI agent reads about the extension. Once the API is
-  settled and before the first build, replace the template's marker text with a real guide and one line per call
+  settled and before the first build, replace the guide's text and fill in `calls.json`, one entry per call
   ([24](reference/24-agent-docs.md)). Commit the `agent-docs/versions/<version>.json` the build writes.
 
 ### The admin setup page — every agent has one

@@ -14,7 +14,7 @@ extensions/<name>/agent-docs/
 ```
 
 Write both files after the API is settled, before the first build. The hello-world template and sample carry both
-files with marker text: replace all of it.
+files: replace the guide's text and fill in `calls.json`.
 
 ## `guide.md`
 
@@ -22,7 +22,7 @@ About one page of markdown: purpose, when to use the extension, rules, common wo
 
 - The first paragraph after the title is the summary. Keep it under 300 characters.
 - Delete the `AGENT-DOCS-TEMPLATE` line. While it is there, the build and the pull request check treat the guide as
-  missing.
+  missing: they warn, and the build has no docs address.
 - Keep the docs under 25,000 characters in total. The agent's shell output is cut at about 30,000.
 
 A finished guide for a notes extension:
@@ -100,24 +100,13 @@ descriptions live here.
 The build adds the rest from the code: the parameters, the body shape, and `adminOnly` (true when the controller or
 method needs the administrator role, or the path is under `/admin/`).
 
-The build fails when:
+The build fails when a call or field is not in the code, a required field is missing, or a file is not valid. The
+message says what to fix. Two common causes are in the extension's own code:
 
-- the manifest's `id` or `version` is not a plain name (a letter or digit first, then letters, digits, dot, dash and
-  underscore), or its `name` is missing;
-- the `version` differs only in upper and lower case from a file in `versions/`, on a disk that ignores case, as on macOS;
-- the guide has no paragraph after the title, so there is no summary;
-- `calls.json` is missing, is not valid JSON, has no `calls`, or has a key it does not know or the same key twice;
-- a call has no `method`, `path` or `description`;
-- a call is not in the code (the message lists the calls that are), is listed twice, or is answered by more than one
-  method;
-- the method of a call reads more than one body, or a form and an object without an attribute. Mark a service with
-  `[FromServices]` and a form object with `[FromForm]`;
-- an enum in a JSON body has a converter other than `JsonStringEnumConverter`, so the code does not show its values;
-- a `query` note has no text, names a path parameter, or differs from another only in upper and lower case;
-- a `body` note has no text, or names an unknown field, a field that holds an object, a key of a dictionary or free
-  JSON, or a field below the third level;
-- the project uses the MSBuild property `CustomAfterMicrosoftCommonTargets`. A build with docs sets it, so use an
-  `<Import>` in the `.csproj` instead. A referenced project may use it.
+- The method of a call reads more than one body, or a form and an object without an attribute. Mark a service with
+  `[FromServices]` and a form object with `[FromForm]`.
+- The project uses the MSBuild property `CustomAfterMicrosoftCommonTargets`. A build with docs sets it, so use an
+  `<Import>` in the `.csproj` instead.
 
 ## The addresses
 
@@ -166,4 +155,3 @@ The build writes `agent-docs/versions/<version>.json` and ships every file in th
 ## Limits
 
 - An extension built by hand inside the platform, without `scripts/build-extension.sh`, does not get the docs yet.
-- A build without `agent-docs/guide.md` warns, and builds as before without the address.

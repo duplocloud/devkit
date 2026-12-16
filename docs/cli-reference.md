@@ -184,8 +184,9 @@ Your `extensions/` directory is **never** touched by any of these — it is only
 
 An agent can describe itself to the AI agent with `agent-docs/guide.md` and `agent-docs/calls.json`. The build
 turns them into `agent-docs/versions/<version>.json`, which you commit, and serves them at
-`/v1/aiservicedesk/extensions/<id>/agent-docs`. A build without a guide warns and builds as before. `check-extension-pr.sh` warns on a pull request that has no
-guide, no committed file for the current version, or a changed file of an earlier version. See
+`/v1/aiservicedesk/extensions/<id>/agent-docs`. A build without a guide warns and builds as before.
+`check-extension-pr.sh` warns on a pull request that has no guide, no committed file for the current version, or a
+changed file of an earlier version. See
 [reference/24-agent-docs.md](../.claude/skills/duplo-extension-dev/reference/24-agent-docs.md).
 
 `build-extension.sh` refuses to build an agent whose naming is wrong — REST segments must start with

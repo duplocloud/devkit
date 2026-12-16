@@ -107,8 +107,8 @@ check warns about each agent that has no `agent-docs/guide.md`.
 
 To add them, for each agent:
 
-1. Copy `agent-docs/guide.md` and `agent-docs/calls.json` from `samples/helloworld/` into the agent's folder, and
-   replace the marker text. See
+1. Copy `agent-docs/guide.md` and `agent-docs/calls.json` from `samples/helloworld/` into the agent's folder.
+   Replace the guide's text and fill in `calls.json`. See
    [reference/24-agent-docs.md](../.claude/skills/duplo-extension-dev/reference/24-agent-docs.md).
 2. Rebuild. The build writes `agent-docs/versions/<version>.json`.
 3. Commit the three files. Never change the file of an earlier version later: a fix needs a new version.

@@ -466,7 +466,7 @@ if [ "${#SDK_VERSIONS[@]}" -eq 0 ]; then
 
   # A failed docs step must not leave an older bundle for deploy-all.sh.
   rm -rf "$DIR/dist"
-  agent_docs_prepare "$DIR" "$CSPROJ" "$SDK_VER" "$(target_framework_for "$SDK_VER")"
+  agent_docs_prepare "$DIR" "$CSPROJ" "$SDK_VER"
   build_one "$SDK_VER" "$SDK_DIGEST" "$DIR/dist"
 else
   # Feed mode: one bundle per listed SDK version, restored from nuget.org (nuget.config), no host needed. The
@@ -477,7 +477,7 @@ else
   rm -rf "$DIR/dist"
   # The docs are made once, with the newest SDK, and every bundle ships them. sort -V puts '~', not '-', before the release.
   NEWEST_SDK="$(printf '%s\n' "${SDK_VERSIONS[@]}" | sed 's/-/~/' | sort -V | tail -1 | sed 's/~/-/')"
-  agent_docs_prepare "$DIR" "$CSPROJ" "$NEWEST_SDK" "$(target_framework_for "$NEWEST_SDK")"
+  agent_docs_prepare "$DIR" "$CSPROJ" "$NEWEST_SDK"
   for v in "${SDK_VERSIONS[@]}"; do
     build_one "$v" "" "$DIR/dist/sdk-$v"
   done

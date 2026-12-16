@@ -51,15 +51,12 @@ internal sealed partial class DocsWriter(string extensionDir, string workDir)
                 + $"Shorten {GuideFile} or {CallsFile}");
 
         var file = $"{VersionsDir}/{version}.json";
-        // On a disk that ignores case, saving would overwrite the other version's file and keep its name.
-        if (File.Exists(Path.Combine(extensionDir, file)) && !WrittenVersions().Contains(version))
-            throw new DocsException($"manifest.json: version '{version}' differs only in case from a file that is already there: "
-                + $"{VersionsDir}/{WrittenVersions().First(v => v.Equals(version, StringComparison.OrdinalIgnoreCase))}.json");
+        // A disk that ignores case holds only one of the two files.
+        if (WrittenVersions().FirstOrDefault(v => v != version && v.Equals(version, StringComparison.OrdinalIgnoreCase)) is { } other)
+            throw new DocsException($"manifest.json: version '{version}' differs only in case from a file that is already there: {VersionsDir}/{other}.json");
         Save(file, text);
         Directory.CreateDirectory(workDir);
-        var versions = WrittenVersions().ToList();
-        File.WriteAllText(Path.Combine(workDir, "versions.txt"), string.Concat(versions.Select(v => v + "\n")));
-        File.WriteAllText(Path.Combine(workDir, "AgentDocsController.g.cs"), ControllerWriter.Write(id, version, versions));
+        File.WriteAllText(Path.Combine(workDir, "AgentDocsController.g.cs"), ControllerWriter.Write(id, version, WrittenVersions().ToList()));
     }
 
     private void Save(string file, string text)
@@ -77,11 +74,14 @@ internal sealed partial class DocsWriter(string extensionDir, string workDir)
         else Warn($"{file} was out of date and is rewritten; commit it");
     }
 
-    private IEnumerable<string> WrittenVersions() =>
-        Directory.GetFiles(Path.Combine(extensionDir, VersionsDir), "*.json")
+    private IEnumerable<string> WrittenVersions()
+    {
+        var folder = Path.Combine(extensionDir, VersionsDir);
+        return (Directory.Exists(folder) ? Directory.GetFiles(folder, "*.json") : [])
             .Select(file => Path.GetFileNameWithoutExtension(file))
             .Where(Versions.IsValid)
             .OrderByDescending(version => version, Versions.Order);
+    }
 
     private static string Summary(string guide)
     {
@@ -107,7 +107,7 @@ internal sealed partial class DocsWriter(string extensionDir, string workDir)
         var notes = ReadJson<CallNotes>(CallsFile).Calls ?? throw new DocsException($"{CallsFile}: 'calls' is missing");
         var errors = new List<string>();
         var unknown = new List<string>();
-        var seen = new HashSet<Call>(ReferenceEqualityComparer.Instance);
+        var seen = new HashSet<string>();
         var described = new JsonArray();
 
         foreach (var (note, index) in notes.Select((note, index) => (note, index)))
@@ -129,7 +129,7 @@ internal sealed partial class DocsWriter(string extensionDir, string workDir)
             var actions = string.Join(", ", matches.Select(c => c.Action));
             if (matches.Count > 1) errors.Add($"{CallsFile}: {name}: more than one method answers it: {actions}");
             else if (call.Input.Problem != null) errors.Add($"{CallsFile}: {name}: {call.Input.Problem}");
-            else if (!seen.Add(call)) errors.Add($"{CallsFile}: {name} is listed twice");
+            else if (!seen.Add(NameOf(call))) errors.Add($"{CallsFile}: {name} is listed twice");
             else described.Add(Describe(call, note, errors));
         }
 

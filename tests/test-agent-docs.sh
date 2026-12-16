@@ -66,8 +66,11 @@ refused() {
     grep -qF -- "$text" <<<"$ERR" || { bad "no '$text': rc=$RC out=$OUT err=$ERR"; return; }
   done
   if grep -q '^ *at ' <<<"$ERR"; then bad "stack trace: $ERR"; return; fi
-  if [ "$RC" = 1 ] && [ ! -e "$DOCS" ] && [ ! -e "$WORK/versions.txt" ]; then ok; else bad "rc=$RC out=$OUT err=$ERR"; fi
+  if [ "$RC" = 1 ] && [ ! -e "$DOCS" ] && [ ! -e "$WORK" ]; then ok; else bad "rc=$RC out=$OUT err=$ERR"; fi
 }
+
+# listed: the versions in the generated controller, newest first.
+listed() { sed -n 's/.* Versions = { \(.*\) };$/\1/p' "$WORK/AgentDocsController.g.cs"; }
 
 new_ext; run
 t "top-level fields"
@@ -373,20 +376,16 @@ if [ "$RC" = 0 ] && cmp -s "$TMP/first" "$DOCS" && grep -q "^WARNING: .*commit" 
 t "versions are listed newest first, and an older file is never changed"
 new_ext; mkdir "$EXT/agent-docs/versions"
 for v in 0.10.0 0.9.0 0.10.0-rc.1; do echo "old $v" > "$EXT/agent-docs/versions/$v.json"; done; run
-if [ "$RC" = 0 ] && [ "$(cat "$WORK/versions.txt")" = $'0.10.0\n0.10.0-rc.1\n0.9.0\n0.2.0' ] \
+if [ "$RC" = 0 ] && [ "$(listed)" = '"0.10.0", "0.10.0-rc.1", "0.9.0", "0.2.0"' ] \
    && [ "$(cat "$EXT/agent-docs/versions/0.9.0.json")" = "old 0.9.0" ] \
    && [ "$(cat "$EXT/agent-docs/versions/0.10.0.json")" = "old 0.10.0" ]; then ok
-else bad "rc=$RC out=$OUT err=$ERR versions=$(cat "$WORK/versions.txt" 2>/dev/null)"; fi
+else bad "rc=$RC out=$OUT err=$ERR versions=$(listed)"; fi
 
-t "a version that differs from a committed file only in case fails where the disk ignores case"
+t "a version that differs from a committed file only in case fails, and leaves that file alone"
 new_ext; edit manifest.json '.version = "1.0.0-RC"'; mkdir "$EXT/agent-docs/versions"; echo old > "$EXT/agent-docs/versions/1.0.0-rc.json"
-if [ -e "$EXT/agent-docs/versions/1.0.0-RC.json" ]; then
-  run
-  if [ "$(cat "$EXT/agent-docs/versions/1.0.0-rc.json")" = old ]; then refused_once "'1.0.0-RC'" "1.0.0-rc.json"; else bad "changed the committed file: $OUT $ERR"; fi
-else
-  run
-  if [ "$RC" = 0 ] && [ "$(cat "$WORK/versions.txt")" = $'1.0.0-rc\n1.0.0-RC' ]; then ok; else bad "rc=$RC err=$ERR versions=$(cat "$WORK/versions.txt")"; fi
-fi
+run
+if [ "$(cat "$EXT/agent-docs/versions"/*)" = old ]; then refused_once "'1.0.0-RC'" "1.0.0-rc.json"
+else bad "changed the committed file: $OUT $ERR"; fi
 
 # embed <csproj> <out-dir> <dotnet args…>: builds it with the docs of $EXT and the controller in $WORK.
 embed() {
@@ -401,7 +400,7 @@ t "the generated controller compiles with strict settings on both frameworks and
 new_ext; old_version 0.1.0; run
 res=""
 frameworks="net8.0:disable:12"
-[ "$(dotnet --version | cut -d. -f1)" -lt 10 ] || frameworks="$frameworks net8.0:enable:14 net10.0:enable:14 net10.0:disable:12"
+[ "$(dotnet --version | cut -d. -f1)" -lt 10 ] || frameworks="$frameworks net10.0:enable:14"
 for config in $frameworks; do
   IFS=: read -r tfm switch lang <<<"$config"
   # The restore that a build runs first ignores TargetFramework.

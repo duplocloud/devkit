@@ -35,10 +35,10 @@ agent_docs_own_import() {
   echo "$own"
 }
 
-# agent_docs_prepare <extension-dir> <csproj> <sdk-version> <target-framework>: writes the docs and their controller, and sets
-# AGENT_DOCS_PROPS for the publish. Only for build-extension.sh, which has require_dotnet_for, AGENT_DOCS_WORK and OBFUSCATE_PROPS.
+# agent_docs_prepare <extension-dir> <csproj> <sdk-version>: writes the docs and their controller, and sets AGENT_DOCS_PROPS for the
+# publish. Only for build-extension.sh, which has the functions and the other variables that this uses.
 agent_docs_prepare() {
-  local dir="$1" project sdk_ver="$3" tfm="$4" work="$AGENT_DOCS_WORK" targets="$PWD/scripts/agent-docs/AgentDocs.targets"
+  local dir="$1" project sdk_ver="$3" tfm work="$AGENT_DOCS_WORK" targets="$PWD/scripts/agent-docs/AgentDocs.targets"
   # The publish that follows shows the same warnings.
   local own props quiet=(--nologo -v q -clp:ErrorsOnly)
   project="$(basename "$2")"
@@ -54,6 +54,7 @@ agent_docs_prepare() {
       return ;;
   esac
 
+  tfm="$(target_framework_for "$sdk_ver")"
   require_dotnet_for "$tfm" "$sdk_ver"
   echo "==> [$sdk_ver] Writing the agent docs"
   props=(-p:TargetFramework="$tfm" -p:DuploSdkVersion="$sdk_ver" -p:DuploObfuscate=false)
