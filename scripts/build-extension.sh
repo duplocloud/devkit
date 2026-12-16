@@ -41,6 +41,8 @@ if [ "$VALIDATE_ONLY" != 1 ]; then
   source "$(dirname "$0")/_target.sh"   # → BASE_URL (+ TOKEN) from .env / env per DUPLO_TARGET
   # shellcheck source=scripts/_sdk_digest.sh
   source "$(dirname "$0")/_sdk_digest.sh"  # → sdk_digest, stamped into the bundle manifest beside sdkVersion
+  # shellcheck source=scripts/_agent_docs.sh
+  source "$(dirname "$0")/_agent_docs.sh"  # → agent_docs_prepare, the docs the extension serves to the AI agent
   BASE_URL="${BASE_URL%/}"               # tolerate a trailing slash in DUPLO_HOST (avoids // in URLs)
 fi
 [ -f "$DIR/manifest.json" ] || { echo "No manifest.json in $DIR" >&2; exit 1; }
@@ -219,7 +221,9 @@ rm -rf "$BASELINE"
 OBFUSCATE=0
 OBFUSCATE_PROPS=(-p:DuploObfuscate=false)
 OBF_TARGETS="$DIR/backend/Directory.Build.targets"
-trap 'rm -rf "$BASELINE" 2>/dev/null || true' EXIT
+# Outside backend/, or the default globs would compile the generated controller a second time.
+AGENT_DOCS_WORK="$(mktemp -d)"
+trap 'rm -rf "$BASELINE" "$AGENT_DOCS_WORK" 2>/dev/null || true' EXIT
 # project_refs <csproj>: the projects it references, one absolute path per line. An Include is written with either
 # separator and, when relative, is relative to the csproj's directory. The directory part is resolved on disk so a
 # ../ segment compares against backend/ by location; one that does not exist is left as written for dotnet to report.
@@ -306,7 +310,7 @@ if [ -n "${ARMDOT_LICENSE_FILE_PATH:-}" ]; then
     echo "       so move the extension's own targets into its csproj first." >&2
     exit 1
   fi
-  trap 'rm -rf "$BASELINE" 2>/dev/null || true; rm -f "$OBF_TARGETS"' EXIT
+  trap 'rm -rf "$BASELINE" "$AGENT_DOCS_WORK" 2>/dev/null || true; rm -f "$OBF_TARGETS"' EXIT
   cp "$ARMDOT_DIR/Directory.Build.targets.template" "$OBF_TARGETS"
   OBFUSCATE=1
   OBFUSCATE_PROPS=(-p:DuploObfuscate=true -p:ArmDotLicenseFile="$ARMDOT_LICENSE_FILE_PATH" -p:DuploDevkitBuildDir="$ARMDOT_DIR/")
@@ -337,7 +341,7 @@ build_one() {
   ( cd "$DIR/backend" && dotnet restore "$(basename "$CSPROJ")" -p:TargetFramework="$tfm" -p:DuploSdkVersion="$sdk_ver" \
       "${OBFUSCATE_PROPS[@]}" \
       && dotnet publish "$(basename "$CSPROJ")" --no-restore -c Release -o "$out/backend" -p:TargetFramework="$tfm" \
-           -p:DuploSdkVersion="$sdk_ver" "${OBFUSCATE_PROPS[@]}" )
+           -p:DuploSdkVersion="$sdk_ver" "${OBFUSCATE_PROPS[@]}" "${AGENT_DOCS_PROPS[@]}" )
 
   # The extension is hot-loaded into a child AssemblyLoadContext that serves the whole SDK closure from the host's
   # Default context, so those DLLs must not ship in the bundle (they only bloat it past the ingress limit). Compute
@@ -460,6 +464,7 @@ if [ "${#SDK_VERSIONS[@]}" -eq 0 ]; then
   rm -rf "$SDK_FEED" "$DIR/dist-sdk.zip"
   echo "    host SDK digest: $SDK_DIGEST"
 
+  agent_docs_prepare "$DIR" "$CSPROJ" "$SDK_VER" "$(target_framework_for "$SDK_VER")"
   build_one "$SDK_VER" "$SDK_DIGEST" "$DIR/dist"
 else
   # Feed mode: one bundle per listed SDK version, restored from nuget.org (nuget.config), no host needed. The
@@ -468,6 +473,9 @@ else
   # Start from an empty dist/, as build_one does in host mode, so a host bundle or a per-version bundle from a
   # version no longer listed cannot survive and be deployed by deploy-all.sh.
   rm -rf "$DIR/dist"
+  # The docs are made once, with the newest SDK, and every bundle ships them.
+  NEWEST_SDK="$(printf '%s\n' "${SDK_VERSIONS[@]}" | sort -V | tail -1)"
+  agent_docs_prepare "$DIR" "$CSPROJ" "$NEWEST_SDK" "$(target_framework_for "$NEWEST_SDK")"
   for v in "${SDK_VERSIONS[@]}"; do
     build_one "$v" "" "$DIR/dist/sdk-$v"
   done

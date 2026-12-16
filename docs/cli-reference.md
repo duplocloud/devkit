@@ -217,7 +217,8 @@ agent's own assembly and stamps the bundle's manifest with `obfuscation`. See "O
 
 `_target.sh` resolves the base URL and token from `DUPLO_TARGET`; `_devkit.sh` holds the fixed official
 dev-kit URL used by upgrades. `_agent_docs.sh` tells whether an agent's `agent-docs/guide.md` is missing, still the
-template, or ready; the build and the pull request check use it. All are sourced, not run.
+template, or ready, for the build and the pull request check, and makes the docs during a build. All are sourced,
+not run.
 
 ## CI workflows
 

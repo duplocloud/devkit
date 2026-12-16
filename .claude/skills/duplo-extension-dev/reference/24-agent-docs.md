@@ -41,13 +41,13 @@ Use it when the question is about notes in this workspace. Do not use it for tic
 - A list covers one workspace. Say which workspace you searched.
 - To change a note, read it first and send the `version` you read. A stale version is refused.
 - Valid `status` values are `open` and `done`.
-- In a command that changes data, write the full address, as below.
+- In a command that changes data, write the full path in the call itself, as below.
 
 ## Workflows
 
 Mark a note done:
 
-1. List the notes and find the one you want. Note its `id` and `version`.
+1. List the notes with `GET …/extensions/example-notes` and find the one you want. Note its `id` and `version`.
 2. Update it:
 
 ```
@@ -99,12 +99,20 @@ method needs the administrator role, or the path is under `/admin/`).
 
 The build fails when:
 
-- a call in `calls.json` is not in the code (the message lists the calls that are);
-- a call is listed twice;
-- a required field is missing, or `calls.json` has a key it does not know;
-- `body` names an unknown field, or a field that holds an object;
-- `calls.json` is missing or is not valid JSON;
-- the guide has no paragraph after the title, so there is no summary.
+- the manifest's `id` or `version` is not a plain name (a letter or digit first, then letters, digits, dot, dash and
+  underscore), or its `name` is missing;
+- the guide has no paragraph after the title, so there is no summary;
+- `calls.json` is missing, is not valid JSON, has no `calls`, or has a key it does not know or the same key twice;
+- a call has no `method`, `path` or `description`;
+- a call is not in the code (the message lists the calls that are), is listed twice, or is answered by more than one
+  method;
+- the method of a call reads more than one body, or a form and an object without an attribute. Mark a service with
+  `[FromServices]` and a form object with `[FromForm]`;
+- a `query` note has no text, names a path parameter, or differs from another only in upper and lower case;
+- a `body` note has no text, or names an unknown field, a field that holds an object, a key of a dictionary or free
+  JSON, or a field below the third level;
+- the project uses the MSBuild property `CustomAfterMicrosoftCommonTargets`. A build with docs sets it, so use an
+  `<Import>` in the `.csproj` instead.
 
 ## The addresses
 
@@ -139,6 +147,9 @@ The build writes `agent-docs/versions/<version>.json` and ships every file in th
   `"$DUPLO_HOST/v1/aiservicedesk/…/<resource>/<id>"`. Only the variables the agent already has, `$DUPLO_HOST` and
   `$DUPLO_WORKSPACE_ID`, may stand in it. Rules that limit what an agent may change check the text of the command, and
   the person who approves it sees what it changes. Reading commands may use a variable.
+- **Text that comes from a person goes through a quoted heredoc into `jq`**, as in
+  `jq -Rs '{spec: {text: .}}' <<'END_TEXT' | curl … -d @-`, not between `'…'`. There, a quote in the text breaks the
+  command, and the text can run as one.
 - **Never write secrets or customer data.** Every signed-in person can read the page, and the agent may repeat
   it in an answer. Use made-up examples.
 - The docs only inform. They grant nothing, and the server still checks every call.
