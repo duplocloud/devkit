@@ -1,0 +1,16 @@
+<!-- AGENT-DOCS-TEMPLATE: replace this whole file, then delete this line. -->
+# Your extension name
+
+One paragraph, at most 300 characters: what the extension does and who it is for. This paragraph is the summary the AI agent sees first.
+
+## When to use
+
+Say which questions or tasks should send the agent here, and which should not.
+
+## Rules
+
+List what the agent must know before it calls the API: required fields, allowed values, limits, what needs an administrator.
+
+## Workflows
+
+Describe the common tasks as short numbered steps, naming the calls from calls.json in order.
