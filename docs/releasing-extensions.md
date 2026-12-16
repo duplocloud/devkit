@@ -30,7 +30,9 @@ MiB). A pull request that touches an agent sees the same checks ahead of time, a
 a failure, from `scripts/check-extension-pr.sh`. That script also warns when `manifest.version` has not
 moved, when a `skills/` folder has no matching `skills[].folder` entry in the manifest, when a webpack
 frontend bundle ships without the file that Native Federation hosts need, and when the frontend uses an
-ng-common-lib older than 0.5.1 (see the `duplo-extension-theme-migration` skill).
+ng-common-lib older than 0.5.1 (see the `duplo-extension-theme-migration` skill). It also warns about agent
+docs: no `agent-docs/guide.md` (or only the template), no committed `agent-docs/versions/<version>.json` for the
+current version, or a changed or deleted file of an earlier version.
 
 In every organization the build is uploaded and registered with the console as a new, unpublished version
 of the record whose manifest id equals the bundle's. A version stays unpublished, for a platform owner to

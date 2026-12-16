@@ -25,6 +25,38 @@ About one page of markdown: purpose, when to use the extension, rules, common wo
   missing.
 - Keep the docs under 25,000 characters in total. The agent's shell output is cut at about 30,000.
 
+A finished guide for a notes extension:
+
+````markdown
+# Example notes
+
+Keeps short notes for a workspace. Use it to find, read, add and update notes, for example which notes a colleague owns.
+
+## When to use
+
+Use it when the question is about notes in this workspace. Do not use it for tickets or files.
+
+## Rules
+
+- A list covers one workspace. Say which workspace you searched.
+- To change a note, read it first and send the `version` you read. A stale version is refused.
+- Valid `status` values are `open` and `done`.
+- In a command that changes data, write the full address, as below.
+
+## Workflows
+
+Mark a note done:
+
+1. List the notes and find the one you want. Note its `id` and `version`.
+2. Update it:
+
+```
+curl -sS -X PATCH -H "Authorization: Bearer $DUPLO_TOKEN" -H "Content-Type: application/json" \
+  -d '{"version": 3, "spec": {"status": "done"}}' \
+  "$DUPLO_HOST/v1/aiservicedesk/user/data/workspaces/$DUPLO_WORKSPACE_ID/environment/extensions/example-notes/<id>"
+```
+````
+
 ## `calls.json`
 
 The calls the agent may use. The build reads your code for the calls and their parameters, and joins them with this
@@ -40,6 +72,13 @@ descriptions live here.
       "description": "List notes, newest first.",
       "query": { "filters[spec.ownerEmails]": "Only notes owned by this email." },
       "returns": "data.items: the notes. data.totalCount: how many there are."
+    },
+    {
+      "method": "PATCH",
+      "path": "/v1/aiservicedesk/user/data/workspaces/{workspaceId}/environment/extensions/example-notes/{id}",
+      "description": "Change a note. Send the version you read.",
+      "body": { "spec.status": "open or done." },
+      "returns": "data: the note after the change."
     }
   ]
 }
@@ -51,15 +90,21 @@ descriptions live here.
 | `path` | yes | The route as the code defines it, with `{name}` for path parameters. |
 | `description` | yes | One line: what the call does. Add the rule that matters, for example "Send the version you read." |
 | `query` | no | Parameters the code does not show, or a description for one it does. Name to text. |
-| `body` | no | Describes body fields by name, for example the allowed values of `status`. |
+| `body` | no | Field name to text, for example the allowed values of `status`. A nested field takes a dotted path, such as `spec.status`. The text goes on a plain value or a list of plain values. An unknown field, or a field that holds an object, fails the build. |
 | `returns` | no | The response as text. Most methods return `IActionResult`, so the code does not show it. |
 | `changesData` | no | Default is true for everything except GET and HEAD. Set it only to override that. |
 
 The build adds the rest from the code: the parameters, the body shape, and `adminOnly` (true when the controller or
 method needs the administrator role, or the path is under `/admin/`).
 
-The build fails when a call in `calls.json` does not exist in the code (the message lists the calls that do), when a
-required field is missing, or when a file is not valid JSON.
+The build fails when:
+
+- a call in `calls.json` is not in the code (the message lists the calls that are);
+- a call is listed twice;
+- a required field is missing, or `calls.json` has a key it does not know;
+- `body` names an unknown field, or a field that holds an object;
+- `calls.json` is missing or is not valid JSON;
+- the guide has no paragraph after the title, so there is no summary.
 
 ## The addresses
 
@@ -78,8 +123,8 @@ The answer holds `formatVersion`, `id`, `name`, `version`, `summary`, `guide` an
 The build writes `agent-docs/versions/<version>.json` and ships every file in that folder in every build.
 
 - Commit the file for the version you release. The pull request check warns when it is missing.
-- Never change or delete the file of an earlier version. People open older docs to match an older install, and the
-  pull request check warns when one changes.
+- Never change or delete the file of an earlier version. People can open the docs of earlier versions, and an old
+  install serves its own. The pull request check warns when one changes.
 - A fix to released docs needs a new version: bump `manifest.version`, build, commit the new file.
 - The file of the current version may change freely until you release. The build uses a fresh file over the committed
   one and warns that the committed one is out of date.
@@ -90,11 +135,12 @@ The build writes `agent-docs/versions/<version>.json` and ships every file in th
   everything with no error. Check each name against the entity.
 - **`curl` needs `-g`** when a URL holds `[` and `]`, as in `filters[spec.ownerEmails]`. Without it curl treats them
   as a range and fails.
-- **In a command that changes data, write the full address**, like `"$DUPLO_HOST/v1/aiservicedesk/…/<resource>/<id>"`,
-  never one built from a variable such as `$BASE/<resource>`. Rules that limit what an agent may change check the text
-  of the command, and the person who approves it sees what it changes. Reading commands may use a variable.
-- **Never write secrets or customer data.** Every signed-in person can read the page, and the guide can reach logs
-  and chat. Use made-up examples.
+- **In a command that changes data, write the full path in the call itself**, like
+  `"$DUPLO_HOST/v1/aiservicedesk/…/<resource>/<id>"`. Only the variables the agent already has, `$DUPLO_HOST` and
+  `$DUPLO_WORKSPACE_ID`, may stand in it. Rules that limit what an agent may change check the text of the command, and
+  the person who approves it sees what it changes. Reading commands may use a variable.
+- **Never write secrets or customer data.** Every signed-in person can read the page, and the agent may repeat
+  it in an answer. Use made-up examples.
 - The docs only inform. They grant nothing, and the server still checks every call.
 
 ## Limits

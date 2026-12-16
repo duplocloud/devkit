@@ -74,7 +74,7 @@ for m in extensions/*/manifest.json extension/*/manifest.json extension/manifest
   while IFS=$'\t' read -r status f; do
     if [ "$status" = A ] || [ "$f" = "$dir/agent-docs/versions/$version.json" ]; then continue; fi
     warn "$m" "$f is the docs of an earlier version and must not change or be deleted. A fix to released docs needs a new version."
-  done < <(git diff --name-status --no-renames "$base" HEAD -- "$dir/agent-docs/versions/")
+  done < <(git -c core.quotePath=false diff --name-status --no-renames "$base" HEAD -- "$dir/agent-docs/versions/")
 
   # devDependencies as well: refresh-common-lib.sh follows that list too, and some extensions keep the lib there.
   lib="$(jq -r '(.devDependencies + .dependencies)["@duplocloud-internal/ng-common-lib"] // empty' "$dir/frontend/package.json" 2>/dev/null || true)"

@@ -9,7 +9,7 @@ Say which questions or tasks should send the agent here, and which should not.
 
 ## Rules
 
-List what the agent must know before it calls the API: required fields, allowed values, limits, what needs an administrator. In an example command that changes data, write the full address, never one built from a shell variable.
+List what the agent must know before it calls the API: required fields, allowed values, limits, what needs an administrator. In an example command that changes data, write the full path in the call itself; only $DUPLO_HOST and $DUPLO_WORKSPACE_ID may stand in it.
 
 ## Workflows
 

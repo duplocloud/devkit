@@ -168,6 +168,12 @@ new_repo; set_manifest 0.1.1 '["duplo.demo/0.1.1/skills/provision-demo"]'; rm "$
 OUT="$(run)"; RC=$?
 if [ "$RC" = 0 ] && [ "$(warnings "$OUT")" = 1 ] && grep -q "::warning.*agent-docs/versions/0.1.0.json" <<<"$OUT"; then ok; else bad "rc=$RC out=$OUT"; fi
 
+t "is quiet about a changed current version file under a path with non-ASCII letters"
+new_repo; git -C "$REPO" mv "$D" "$REPO/extensions/café"; git -C "$REPO" commit -qm rename; git -C "$REPO" switch -q main; git -C "$REPO" merge -q --ff-only pr; git -C "$REPO" switch -q -c pr3
+D="$REPO/extensions/café"; echo '{"changed":true}' > "$D/agent-docs/versions/0.1.0.json"; change two
+OUT="$(run)"; RC=$?
+if [ "$RC" = 0 ] && [ "$(warnings "$OUT")" = 0 ]; then ok; else bad "rc=$RC out=$OUT"; fi
+
 # frontend_lib <dependency spec>: the extension's frontend depends on ng-common-lib at that spec.
 frontend_lib() {
   mkdir -p "$D/frontend"
