@@ -329,15 +329,17 @@ build_one() {
 
   [ "$OBFUSCATE" = 1 ] && echo "==> [$sdk_ver] Obfuscating the extension assembly with ArmDot $ARMDOT_VERSION"
   echo "==> [$sdk_ver] Building backend ($(basename "$CSPROJ"))"
+  # The XML doc file ships beside the DLL so the host can show the comments in Swagger; CS1591 (missing comment) is muted.
+  local DOC_PROPS=(-p:GenerateDocumentationFile=true -p:NoWarn=CS1591)
   # The framework is passed as a property so no csproj changes when the host moves. A property given to dotnet publish
   # does not reach the restore it runs first, which then resolves the csproj's own framework and the publish fails
   # with NETSDK1005, so restore runs on its own with the same properties and publish skips its own. The obfuscation
   # properties go to the restore too: they are what makes Directory.Build.targets import the ArmDot packages, and a
   # publish that skips its own restore can only load what the restore resolved.
   ( cd "$DIR/backend" && dotnet restore "$(basename "$CSPROJ")" -p:TargetFramework="$tfm" -p:DuploSdkVersion="$sdk_ver" \
-      "${OBFUSCATE_PROPS[@]}" \
+      "${DOC_PROPS[@]}" "${OBFUSCATE_PROPS[@]}" \
       && dotnet publish "$(basename "$CSPROJ")" --no-restore -c Release -o "$out/backend" -p:TargetFramework="$tfm" \
-           -p:DuploSdkVersion="$sdk_ver" "${OBFUSCATE_PROPS[@]}" )
+           -p:DuploSdkVersion="$sdk_ver" "${DOC_PROPS[@]}" "${OBFUSCATE_PROPS[@]}" )
 
   # The extension is hot-loaded into a child AssemblyLoadContext that serves the whole SDK closure from the host's
   # Default context, so those DLLs must not ship in the bundle (they only bloat it past the ingress limit). Compute
@@ -396,7 +398,7 @@ CSPROJ_EOF
     if grep -qxF "$base" "$provided"; then dropped=$((dropped+1)); continue; fi
     cp "$f" "$pkg/backend/"; kept=$((kept+1))
     stem="${base%.dll}"
-    for side in "$stem.pdb" "$stem.deps.json" "$stem.runtimeconfig.json"; do
+    for side in "$stem.pdb" "$stem.xml" "$stem.deps.json" "$stem.runtimeconfig.json"; do
       [ -f "$out/backend/$side" ] && cp "$out/backend/$side" "$pkg/backend/"
     done
   done

@@ -3,6 +3,7 @@ using Duplo.Ai.DataManagement.Controllers.User.Resource;
 using Duplo.Ai.Model;
 using Duplo.Ai.Model.Interfaces;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Logging;
 
 namespace Duplo.Extension.HelloWorld;
@@ -35,4 +36,10 @@ public class HelloWorldsController : ResourcesController<HelloWorld, HelloWorldS
         : base(service, logger)
     {
     }
+
+    /// <summary>Returns a greeting for the given name.</summary>
+    [HttpGet("greeting")]
+    [EndpointName("get_greeting")]
+    [ReadOnlyForAgent]
+    public ActionResult<string> GetGreeting([FromQuery] string name = "world") => Ok($"Hello, {name}!");
 }
