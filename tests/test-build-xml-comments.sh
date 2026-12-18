@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# Tests that build-extension.sh ships the entry assembly's XML doc file beside its DLL, and that the helloworld
-# template carries the agent marker attributes and a sample skill. Runs a REAL native build of a temp copy of the
-# template against the SDK feed (needs dotnet, node, npm, jq, zip and network): the zip is the only place the
-# shipped files show up. Usage: ./tests/test-build-xml-comments.sh   (SDK_VERSION overrides the SDK, default 1.1.13)
+# Tests that build-extension.sh ships the entry assembly's XML doc file (only that one) and the template's sample skill.
+# Runs a REAL native build of a temp copy of the template against the SDK feed (SDK_VERSION, default 1.1.13).
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
@@ -35,6 +33,10 @@ if [ -f "$ZIP" ]; then
 
   t "backend/<entry>.xml ships beside the DLL"
   [ -f "$XML" ] && ok || bad "missing $XML"
+
+  t "no other XML file ships in backend/"
+  other=$(ls "$TMP/pkg/backend"/*.xml 2>/dev/null | grep -v 'Duplo.Extension.HelloWorld.xml$' || true)
+  [ -z "$other" ] && ok || bad "extra XML: $other"
 
   t "the XML carries the action's summary"
   grep -q 'Returns a greeting' "$XML" 2>/dev/null && ok || bad "summary not in the XML"

@@ -329,8 +329,8 @@ build_one() {
 
   [ "$OBFUSCATE" = 1 ] && echo "==> [$sdk_ver] Obfuscating the extension assembly with ArmDot $ARMDOT_VERSION"
   echo "==> [$sdk_ver] Building backend ($(basename "$CSPROJ"))"
-  # The XML doc file ships beside the DLL so the host can show the comments in Swagger; CS1591 (missing comment) is muted.
-  local DOC_PROPS=(-p:GenerateDocumentationFile=true -p:NoWarn=CS1591)
+  # The XML doc file ships beside the DLL so the host can show the comments in Swagger; CS1591 is muted and package XML files stay out.
+  local DOC_PROPS=(-p:GenerateDocumentationFile=true -p:NoWarn=CS1591 -p:PublishReferencesDocumentationFiles=false)
   # The framework is passed as a property so no csproj changes when the host moves. A property given to dotnet publish
   # does not reach the restore it runs first, which then resolves the csproj's own framework and the publish fails
   # with NETSDK1005, so restore runs on its own with the same properties and publish skips its own. The obfuscation
