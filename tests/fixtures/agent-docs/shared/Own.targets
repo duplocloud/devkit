@@ -1,0 +1,5 @@
+<Project>
+  <ItemGroup>
+    <AssemblyMetadata Include="Import" Value="kept-own-import" />
+  </ItemGroup>
+</Project>

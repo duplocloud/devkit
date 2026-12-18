@@ -1,0 +1,28 @@
+<Project>
+  <!-- Imported with -p:CustomAfterMicrosoftCommonTargets. Referenced projects must not get it, as it would replace an import of their own.
+       The definition covers references that the build adds later, the update the written ones. -->
+  <ItemDefinitionGroup>
+    <ProjectReference><GlobalPropertiesToRemove>CustomAfterMicrosoftCommonTargets</GlobalPropertiesToRemove></ProjectReference>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ProjectReference Update="@(ProjectReference)" GlobalPropertiesToRemove="%(GlobalPropertiesToRemove);CustomAfterMicrosoftCommonTargets" />
+  </ItemGroup>
+
+  <Target Name="WriteAgentDocsInputs" AfterTargets="CoreCompile"
+          Condition="'$(AgentDocsInputs)' != '' and '$(MSBuildProjectFile)' == '$(AgentDocsProject)'">
+    <WriteLinesToFile File="$(AgentDocsInputs)" Overwrite="true"
+                      Lines="@(IntermediateAssembly->'%(FullPath)');@(ReferencePath->'%(FullPath)')" />
+  </Target>
+
+  <!-- The source is in a temp folder, whose name would otherwise change the DLL and the pdb in every build. -->
+  <PropertyGroup Condition="'$(AgentDocsSource)' != '' and '$(MSBuildProjectFile)' == '$(AgentDocsProject)'">
+    <PathMap Condition="'$(PathMap)' != ''">$(PathMap),</PathMap>
+    <PathMap>$(PathMap)$([System.IO.Path]::GetDirectoryName('$(AgentDocsSource)'))=/agent-docs</PathMap>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(AgentDocsSource)' != '' and '$(MSBuildProjectFile)' == '$(AgentDocsProject)'">
+    <Compile Include="$(AgentDocsSource)" />
+    <!-- WithCulture keeps a version that ends like a language, such as 1.0.0-rc.fr, out of a satellite assembly. -->
+    <EmbeddedResource Include="$(AgentDocsVersions)/*.json" LogicalName="agent-docs/%(Filename)%(Extension)" WithCulture="false" />
+  </ItemGroup>
+</Project>

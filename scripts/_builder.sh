@@ -485,6 +485,7 @@ builder_run_direct() {
     args+=(-e "DUPLO_ARMDOT_DIR=/run/armdot/config")
   fi
   args+=(-e "DUPLO_SDK_VERSIONS=${DUPLO_SDK_VERSIONS:-}")
+  args+=(-e "GITHUB_ACTIONS=${GITHUB_ACTIONS:-}")
 
   exec "$RUNTIME" "${args[@]}" "$BUILDER_IMAGE" "$script" "$@"
 }

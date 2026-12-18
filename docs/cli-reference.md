@@ -182,6 +182,13 @@ Your `extensions/` directory is **never** touched by any of these — it is only
 | `remove-extension.sh <extension-id>` | Unload and delete a loaded agent by its manifest id, e.g. `com.duplocloud.helloworld`. |
 | `install-extensions.sh <manifest-id> [...]` | Install agents from the agent registry by manifest id, e.g. `com.duplocloud.cloud-setup` — never an agent UUID or the catalog's display id. Refreshes the registry catalog and uses that reply as the catalog (a failed refresh only warns, then reads the cached one), and matches on the manifest id: an id it doesn't list, this license doesn't cover, or the installer offers no version of is skipped, as is one an admin pinned or the installer is still installing. Otherwise it installs the build the installer's mark offers, with `pin: false` — the installer takes no other version without a pin, so there is no `@<version>`. An agent whose catalog row already shows the offered version as its `installedVersion` is left alone, so no per-agent `/versions` call is needed. The installer works in the background — 202, or 200 when a request was already pending — so the script then polls the catalog's `requests[]` until that request is `done`, or reports `failed` / `backed-out` with the installer's reason (e.g. `not-entitled`, when the license doesn't list the agent). Right after startup the installer's first pass can fail (the studio isn't answering yet) and it offers nothing until it retries about a minute later, so while the catalog's `installer` block shows no good pass yet, the script re-reads the catalog for up to `EXT_CATALOG_WAIT` seconds (default 120) before deciding; an id still without an offer after that is an error to re-run, not a license skip. `EXT_INSTALL_TIMEOUT` (default 300) bounds the wait per agent and `EXT_INSTALL_POLL` (default 5) sets the interval, both in seconds. A catalog whose license state isn't `ok` is an error. Exits 1 if any id failed or timed out; the others are still processed. `run.sh` calls it with `DEVKIT_EXTENSIONS`. |
 
+An agent can describe itself to the AI agent with `agent-docs/guide.md` and `agent-docs/calls.json`. The build
+turns them into `agent-docs/versions/<version>.json`, which you commit, and serves them at
+`/v1/aiservicedesk/extensions/<id>/agent-docs`. A build without a guide warns and builds as before.
+`check-extension-pr.sh` warns on a pull request that has no guide, no committed file for the current version, or a
+changed file of an earlier version. See
+[reference/24-agent-docs.md](../.claude/skills/duplo-extension-dev/reference/24-agent-docs.md).
+
 `build-extension.sh` refuses to build an agent whose naming is wrong — REST segments must start with
 `extensions/`, Mongo collections must be prefixed `extension_`, and template `Hello`/`hw-` identifiers must
 be renamed. Each violation prints a `✗` line, then:
@@ -210,7 +217,9 @@ agent's own assembly and stamps the bundle's manifest with `obfuscation`. See "O
 ### Internal helpers
 
 `_target.sh` resolves the base URL and token from `DUPLO_TARGET`; `_devkit.sh` holds the fixed official
-dev-kit URL used by upgrades. Both are sourced, not run.
+dev-kit URL used by upgrades. `_agent_docs.sh` tells whether an agent's `agent-docs/guide.md` is missing, still the
+template, or ready, for the build and the pull request check, and makes the docs during a build. All are sourced,
+not run.
 
 ## CI workflows
 

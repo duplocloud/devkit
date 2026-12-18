@@ -18,11 +18,14 @@
 #     publish. Checked only after a build.
 #   - in one of Duplo's organizations, manifest.version is not strict semver (MAJOR.MINOR.PATCH[-pre], no +build),
 #     the same rule scripts/extension-sign.py enforces before it signs a build.
+#   - agent-docs: there is no guide (or it is still the template), the current version's agent-docs/versions/<version>.json
+#     is not committed, or the file of an earlier version was changed or deleted.
 #
 # Usage: ./scripts/check-extension-pr.sh <base-ref>   # e.g. origin/main; defaults to origin/$GITHUB_BASE_REF
 set -euo pipefail
 cd "$(dirname "$0")/.."
 shopt -s nullglob
+. scripts/_agent_docs.sh
 
 duplo_org() { case "${GITHUB_REPOSITORY_OWNER:-}" in duplocloud|duplocloud-internal) return 0 ;; *) return 1 ;; esac; }
 max_bytes="${EXTENSION_MAX_BYTES:-268435456}"
@@ -59,6 +62,19 @@ for m in extensions/*/manifest.json extension/*/manifest.json extension/manifest
     jq -e --arg s "$s" 'any(.skills[]?.folder // ""; endswith("/skills/" + $s))' "$m" >/dev/null \
       || warn "$m" "$dir ships skills/$s but the manifest declares no skills[].folder for it, so the host never registers it."
   done
+
+  case "$(agent_docs_state "$dir")" in
+    none) warn "$m" "$dir has no agent-docs/guide.md, so the AI agent cannot read what this extension does. Write the guide and calls.json (reference/24-agent-docs.md)." ;;
+    template) warn "$m" "$dir/agent-docs/guide.md is still the template, so the AI agent cannot read what this extension does. Replace the whole file, including the AGENT-DOCS-TEMPLATE line." ;;
+    ready)
+      git cat-file -e "HEAD:$dir/agent-docs/versions/$version.json" 2>/dev/null \
+        || warn "$m" "$dir has no committed $dir/agent-docs/versions/$version.json. Build the extension and commit that file." ;;
+  esac
+  # Each version's file is history the agent can open, so only the current version's file may change.
+  while IFS= read -r f; do
+    [ "$f" != "$dir/agent-docs/versions/$version.json" ] || continue
+    warn "$m" "$f is the docs of an earlier version and must not change or be deleted. A fix to released docs needs a new version."
+  done < <(git -c core.quotePath=false diff --name-only --diff-filter=a --no-renames "$base" HEAD -- "$dir/agent-docs/versions/")
 
   # devDependencies as well: refresh-common-lib.sh follows that list too, and some extensions keep the lib there.
   lib="$(jq -r '(.devDependencies + .dependencies)["@duplocloud-internal/ng-common-lib"] // empty' "$dir/frontend/package.json" 2>/dev/null || true)"

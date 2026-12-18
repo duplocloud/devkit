@@ -46,7 +46,8 @@ from a built-in resource (Network, Namespace, …).
 > [20-ui-library](reference/20-ui-library.md) — every `ng-common-lib` export, a "need X → use Y" picker, verified recipes, the connections kit, and what works in a remote ·
 > [21-theming](reference/21-theming.md) — Light/Dark and brand themes: the `$g-*` colour names, rules, editors and charts.
 > [21-admin-resources](reference/21-admin-resources.md) — **admin-scoped** resources: `AdminResourcesController`, the admin route, the Admin Workspace, AI Admin menus/routes, and the skill write-back URL. ·
-> [23-secrets](reference/23-secrets.md) — a Spec/Result field that holds a password/token/key: `[SecretValue]`/`[AgentSecretValue]`, encryption-at-rest, the reveal endpoint, write-only forms.
+> [23-secrets](reference/23-secrets.md) — a Spec/Result field that holds a password/token/key: `[SecretValue]`/`[AgentSecretValue]`, encryption-at-rest, the reveal endpoint, write-only forms. ·
+> [24-agent-docs](reference/24-agent-docs.md) — `agent-docs/guide.md` and `calls.json`: what the AI agent reads about the extension, and the committed `versions/` files.
 
 > **Every dev-kit agent is TYPED — there is no archetype choice.** A typed agent ships a compiled
 > .NET DLL (`manifest.archetype = "typed"`) with the resource's own controller/route/collection, an Angular
@@ -366,6 +367,9 @@ Adapt inside `extensions/<name>/` — rename `HelloWorld`→`<Name>` consistentl
   `routes[]` entry that tree links to (`path`/`relativeUrl` stay `extensions/<…>`). The build gate checks the
   controller route, the `scope` values, menu↔route scope parity, and that the FE calls the admin route.
   Keep the setup route and `frontend.setup` (next section).
+- `agent-docs/guide.md` and `agent-docs/calls.json` — what the AI agent reads about the extension. Once the API is
+  settled and before the first build, replace the guide's text and fill in `calls.json`, one entry per call
+  ([24](reference/24-agent-docs.md)). Commit the `agent-docs/versions/<version>.json` the build writes.
 
 ### The admin setup page — every agent has one
 Admins finish an agent's setup at **AI Admin → Agent Setup → {agent name}**. The template carries it; full contract
