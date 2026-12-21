@@ -1,0 +1,17 @@
+{
+  "id": "6f0c1a2b3c4d",
+  "title": "ISS-12 \"Login page is blank\"",
+  "link": { "url": "/ai-suite/issues/builtin/ISS-12", "title": "View issue ISS-12 in Issue reporter" },
+  "fields": [ { "label": "Status", "from": "Open", "to": "Resolved" } ],
+  "requestedBy": "sam@example.com",
+  "requestedAt": "2026-12-21T10:00:00Z",
+  "approvers": [ "priya@example.com" ],
+  "state": "pending",
+  "buttons": [
+    { "id": "approve", "label": "Approve", "type": "approve", "comment": "optional" },
+    { "id": "reject", "label": "Reject", "type": "reject", "comment": "required" },
+    { "id": "comment", "label": "Comment", "type": "other", "comment": "required" }
+  ],
+  "notes": [ { "id": "n1", "by": "priya@example.com", "at": "2026-12-21T10:05:00Z", "text": "Need the logs first" } ],
+  "result": null
+}
