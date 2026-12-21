@@ -10,7 +10,7 @@ Nothing here builds from source. Every service pulls a published image pinned by
 | Service | Image | Port | Role |
 | --- | --- | --- | --- |
 | `duplo-ai-studio` | `quay.io/duplocloud/backend` | 60031 | The platform API, serving `/v1/aiservicedesk`. Owns agents, workspaces, resources, and tickets, and enforces the license in `Licensing__Token`. |
-| `duplo-ui` | `quay.io/duplocloud/duplo-ai-ui` | 4210 | The Angular portal. The image serves the SPA only; the mounted `nginx/default.conf` proxies API prefixes to the studio, so the browser sees one origin and there is no CORS. |
+| `duplo-ui` | `quay.io/duplocloud/duplo-ai-ui` | 4210 | The Angular portal. The image serves the SPA only. The mounted `nginx/default.conf` proxies API prefixes to the studio, so the browser sees one origin and there is no CORS. |
 | `claude-code-agent` | `quay.io/duplocloud/duplo-agent` | — | The LLM agent that executes provisioning tickets. Reachable only in-network at `http://claude-code-agent:8000`, and every API route requires the bearer token `run.sh` mints as `Agent__ApiAuthToken`, which the studio sends. Calls back to the studio at `http://duplo-ai-studio:60021`. |
 | `dind` | `docker:27-dind` | — | Docker-in-Docker daemon for the agent, mirroring the duplo-ai-helm chart's sidecar. Shares `claude-code-agent`'s network namespace and listens on its loopback only (`DOCKER_HOST=tcp://127.0.0.1:2375`), so the agent can run containers and nothing else can reach the daemon. Mounts the same `/data` so bind-mount paths match. Runs privileged. |
 | `mongo` | `mongo:7.0.14` | 27018 (loopback) | All platform state, including the `loaded_extensions` records. Matches the version pinned in the duplo-ai-helm chart. |
