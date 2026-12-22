@@ -160,6 +160,18 @@ public static class ApprovalContract
             }
         }
 
+        var approvers = r.Approvers ?? new List<string>();
+        for (var i = 0; i < approvers.Count; i++)
+            if (approvers[i] is null) errors.Add($"approvers[{i}] must not be null");
+
+        var notes = r.Notes ?? new List<ApprovalNote>();
+        for (var i = 0; i < notes.Count; i++)
+        {
+            if (notes[i] is null) errors.Add($"notes[{i}] must not be null");
+            else if (string.IsNullOrEmpty(notes[i].Id) || string.IsNullOrEmpty(notes[i].By))
+                errors.Add($"notes[{i}] needs id and by");
+        }
+
         if (r.State == ApprovalStates.Closed)
         {
             if (r.Result is null) errors.Add("result is required when state is closed");

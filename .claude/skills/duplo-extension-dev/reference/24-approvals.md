@@ -48,14 +48,14 @@ Base, for each resource in your manifest (`resources[].restSegment`):
 | `fields` | 0–10 rows. Each has `label` and either `from` + `to` (shown `from → to`) or `value`. 100 characters each. |
 | `requestedBy` | The requester's email. Shown as a mention. Used with `requestedAt` to find the Slack thread. |
 | `requestedAt` | When the request was made (UTC). |
-| `approvers` | Emails, shown as mentions. The bot never checks against it. |
+| `approvers` | Emails, shown as mentions. No null items. The bot never checks against it. |
 | `state` | `pending` or `closed`. |
 | `buttons` | 1–5 buttons. `null` or empty gives the default pair (below). |
 | `buttons[].id` | 1–40 characters of `a-z0-9_-`, unique in the request. Sent back on a click. |
 | `buttons[].label` | 1–30 characters. |
 | `buttons[].type` | `approve` (green), `reject` (red) or `other` (grey). |
 | `buttons[].comment` | `none`, `optional`, `required`, or `null` (same as `none`). `null` and `none` show no comment box for that button. |
-| `notes` | Comments so far, oldest first: `{ id, by, at, text }`. The card shows the last 5; text is cut at 500 characters. |
+| `notes` | Comments so far, oldest first: `{ id, by, at, text }`. No null items; `id` and `by` must not be empty. The card shows the last 5; text is cut at 500 characters. |
 | `result` | Required when `state` is `closed`: `{ label, type, by?, text? }`. `type` picks the mark: approve ✅, reject 🚫, other ⚪. |
 
 **Default buttons.** When `buttons` is `null` or empty, the bot draws Approve (`id` `approve`, type `approve`) and

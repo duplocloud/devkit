@@ -65,6 +65,18 @@ Check("null field -> message, no exception", Has(ApprovalContract.Validate(nullF
 var nullBtn = Load(); nullBtn.Buttons!.Add(null!);
 Check("null button -> message, no exception", Has(ApprovalContract.Validate(nullBtn), "buttons[3]"));
 
+var nullNote = Load(); nullNote.Notes.Add(null!);
+Check("null note -> message, no exception", Has(ApprovalContract.Validate(nullNote), "notes[1]"));
+
+var noNoteId = Load(); noNoteId.Notes[0].Id = "";
+Check("note without id -> 'notes[0]'", Has(ApprovalContract.Validate(noNoteId), "notes[0]"));
+
+var noNoteBy = Load(); noNoteBy.Notes[0].By = "";
+Check("note without by -> 'notes[0]'", Has(ApprovalContract.Validate(noNoteBy), "notes[0]"));
+
+var nullApprover = Load(); nullApprover.Approvers.Add(null!);
+Check("null approver -> 'approvers[1]'", Has(ApprovalContract.Validate(nullApprover), "approvers[1]"));
+
 var dup = Load(); dup.Buttons![1].Id = "approve";
 Check("duplicate button id -> 'buttons[1].id'", Has(ApprovalContract.Validate(dup), "buttons[1].id"));
 
