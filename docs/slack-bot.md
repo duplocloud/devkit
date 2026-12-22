@@ -9,6 +9,9 @@ None of them needs the extension to know Slack exists.
 | The agent to follow your steps | Skills | a `skills/` folder in the manifest |
 | People in Slack to approve a request your extension holds | Approvals | three paths under your resources |
 
+Tools and skills reach a bot only when its functional area is **Selected extensions** and includes yours. Approvals
+also work with **Whole platform**.
+
 ## MCP tools
 
 Every controller action with `[EndpointName("name")]` becomes an MCP tool. Its name starts with a short form of your
@@ -36,7 +39,7 @@ Which tools ask first:
 | Anything else | Only if a skill in the thread lists the tool in `allowed-tools` |
 
 A `GET` that returns sensitive data needs `[AgentApproval(Required = true)]` to ask. When the bot's "Ask before
-sharing" setting is on, every tool asks.
+sharing" setting is on, every extension tool asks.
 
 If a change waits for an approver, say so in the response's `message`. The agent sees the body, not the `202` status.
 
@@ -48,22 +51,11 @@ See the helloworld template (`templates/helloworld/backend/HelloWorldController.
 A skill is a `SKILL.md` that teaches the agent how to use your extension. List it under `skills` in the manifest and
 ship the folder with the extension, as the helloworld template does.
 
-- When a bot's functional area includes your extension, its skills are added to every new thread.
-- A skill reaches a thread only if a persona in the workspace has it. The bot's form says so when none does.
+Its skills are added to every new thread, but only those that a persona in the workspace has. The bot's form says so
+when none does.
 
 ## Approvals
 
-Your extension can hold a request until a person approves it, and the bot shows it as a card in Slack, with the
-buttons you choose and an optional comment box. Your extension decides everything; the bot draws and passes clicks on.
-
-You serve three paths under each resource that has approvals:
-
-```
-GET  {base}/approvals
-GET  {base}/approvals/{approvalId}
-POST {base}/approvals/{approvalId}/decision
-```
-
-Types to copy, the request shape, buttons, comment rules and error codes are in
-[24 — approvals](../.claude/skills/duplo-extension-dev/reference/24-approvals.md). The issue reporter is the worked
-example.
+Your extension can hold a request until a person approves it. The bot shows it as a card in Slack, with the buttons you
+choose and an optional comment box. The paths, types to copy, request shape and error codes are in
+[24 — approvals](../.claude/skills/duplo-extension-dev/reference/24-approvals.md).
