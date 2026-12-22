@@ -15,8 +15,8 @@ also work with **Whole platform**.
 ## MCP tools
 
 Every controller action with `[EndpointName("name")]` becomes an MCP tool. Its name starts with a short form of your
-extension id: `list_issues` in `com.duplocloud.issue-reporter` becomes `issue_reporter_list_issues`. Keep the whole
-name to 40 characters; a longer one is skipped. An action without `[EndpointName]` is not a tool.
+extension id: `list_orders` in `com.example.order-desk` becomes `order_desk_list_orders`. Keep the whole
+name to 40 characters; a longer one is skipped, and so is a name already taken. An action without `[EndpointName]` is not a tool.
 
 ```csharp
 [HttpGet("greeting")]
@@ -37,6 +37,9 @@ Which tools ask first:
 | `[AgentApproval(Required = false)]` | Yes |
 | Any `GET`, or `[ReadOnlyForAgent]` on another verb | Yes |
 | Anything else | Only if a skill in the thread lists the tool in `allowed-tools` |
+
+In `allowed-tools`, write `mcp__duplo_extensions__` before the tool name:
+`mcp__duplo_extensions__order_desk_list_orders`.
 
 A `GET` that returns sensitive data needs `[AgentApproval(Required = true)]` to ask. When the bot's "Ask before
 sharing" setting is on, every extension tool asks.
