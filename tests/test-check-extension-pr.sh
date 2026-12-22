@@ -12,26 +12,32 @@ bad() { echo "FAIL: $1"; FAIL=$((FAIL+1)); }
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 
-# new_repo: extensions/demo at 0.1.0 declaring skill `provision-demo`, committed on main, then a `pr` branch.
+# new_repo [noguide]: extensions/demo at 0.1.0 declaring skill `provision-demo`, with a finished agent-docs guide and
+# its versions/0.1.0.json (unless "noguide"), committed on main, then a `pr` branch.
 new_repo() {
   REPO="$TMP/repo.$RANDOM"; D="$REPO/extensions/demo"; mkdir -p "$D/skills/provision-demo"
   git -C "$REPO" init -q -b main
   git -C "$REPO" config user.email t@example.com; git -C "$REPO" config user.name t
   set_manifest 0.1.0 '["duplo.demo/0.1.0/skills/provision-demo"]'
   echo skill > "$D/skills/provision-demo/SKILL.md"; echo one > "$D/code.txt"
+  if [ "${1:-}" != noguide ]; then
+    mkdir -p "$D/agent-docs/versions"; printf '# Demo\n\nA demo.\n' > "$D/agent-docs/guide.md"
+    echo '{}' > "$D/agent-docs/versions/0.1.0.json"
+  fi
   git -C "$REPO" add -A; git -C "$REPO" commit -qm init
   git -C "$REPO" switch -q -c pr
 }
 
 # set_manifest <version> <json array of skill folders>: also declares a resources entry, so only the test that
-# removes it sees the no-resource warning.
+# removes it sees the no-resource warning. With a guide, it adds that version's docs file, as a build would.
 set_manifest() {
+  [ -f "$D/agent-docs/guide.md" ] && echo '{}' > "$D/agent-docs/versions/$1.json"
   jq -n --arg v "$1" --argjson f "$2" \
     '{id:"duplo.demo",name:"Demo",version:$v,skills:[$f[]|{folder:.,isBuiltIn:true}],resources:[{subType:"demo"}]}' \
     > "$D/manifest.json"
 }
 
-change() { echo "$1" > "$D/code.txt"; git -C "$REPO" commit -qam "$1"; }
+change() { echo "$1" > "$D/code.txt"; git -C "$REPO" add -A; git -C "$REPO" commit -qm "$1"; }
 
 # bundle <fe entry file> [sdk]: the dist/agent.zip a host-mode build leaves, or dist/sdk-<sdk>/agent.zip for a
 # per-version build, with its frontend entry under fe/.
@@ -43,7 +49,7 @@ bundle() {
 
 # The script resolves the repo from its own path, as it does when devkit copies it into an extension repo.
 run() {
-  mkdir -p "$REPO/scripts"; cp "$ROOT/scripts/check-extension-pr.sh" "$REPO/scripts/" 2>/dev/null
+  mkdir -p "$REPO/scripts"; cp "$ROOT/scripts/check-extension-pr.sh" "$ROOT/scripts/_agent_docs.sh" "$REPO/scripts/" 2>/dev/null
   "$REPO/scripts/check-extension-pr.sh" main 2>&1
 }
 
@@ -118,6 +124,55 @@ t "warns about a non-semver version in a Duplo org"
 new_repo; set_manifest 'v1.0.0' '["duplo.demo/v1.0.0/skills/provision-demo"]'; change two
 OUT="$(GITHUB_REPOSITORY_OWNER=duplocloud run)"; RC=$?
 if [ "$RC" = 0 ] && grep -q "::warning.*not strict semver" <<<"$OUT"; then ok; else bad "rc=$RC out=$OUT"; fi
+
+# warnings <output>: how many ::warning lines it holds.
+warnings() { grep -c '::warning' <<<"$1" || true; }
+
+t "warns once when the extension has no agent-docs guide"
+new_repo noguide; change two
+OUT="$(run)"; RC=$?
+if [ "$RC" = 0 ] && [ "$(warnings "$OUT")" = 1 ] && grep -q "::warning.*agent-docs/guide.md" <<<"$OUT"; then ok; else bad "rc=$RC out=$OUT"; fi
+
+t "warns once when the guide is still the template"
+new_repo; printf '<!-- AGENT-DOCS-TEMPLATE: replace this whole file, then delete this line. -->\n# Demo\n' > "$D/agent-docs/guide.md"; change two
+OUT="$(run)"; RC=$?
+if [ "$RC" = 0 ] && [ "$(warnings "$OUT")" = 1 ] && grep -q "::warning.*agent-docs/guide.md.*template" <<<"$OUT"; then ok; else bad "rc=$RC out=$OUT"; fi
+
+t "is quiet when the guide and the current version's docs file are committed"
+new_repo; change two
+OUT="$(run)"; RC=$?
+if [ "$RC" = 0 ] && [ "$(warnings "$OUT")" = 0 ]; then ok; else bad "rc=$RC out=$OUT"; fi
+
+t "warns once, naming the file, when the current version has no committed docs file"
+new_repo; set_manifest 0.1.1 '["duplo.demo/0.1.1/skills/provision-demo"]'; rm "$D/agent-docs/versions/0.1.1.json"; change two
+OUT="$(run)"; RC=$?
+if [ "$RC" = 0 ] && [ "$(warnings "$OUT")" = 1 ] && grep -q "::warning.*agent-docs/versions/0.1.1.json.*commit" <<<"$OUT"; then ok; else bad "rc=$RC out=$OUT"; fi
+
+t "warns when the docs file exists but is not committed"
+new_repo; set_manifest 0.1.1 '["duplo.demo/0.1.1/skills/provision-demo"]'; git -C "$REPO" commit -qam manifest
+OUT="$(run)"; RC=$?
+if [ "$RC" = 0 ] && grep -q "::warning.*agent-docs/versions/0.1.1.json.*commit" <<<"$OUT"; then ok; else bad "rc=$RC out=$OUT"; fi
+
+t "is quiet when only the current version's docs file changed"
+new_repo; echo '{"changed":true}' > "$D/agent-docs/versions/0.1.0.json"; change two
+OUT="$(run)"; RC=$?
+if [ "$RC" = 0 ] && [ "$(warnings "$OUT")" = 0 ]; then ok; else bad "rc=$RC out=$OUT"; fi
+
+t "warns once, naming the file, when an earlier version's docs file changed"
+new_repo; set_manifest 0.1.1 '["duplo.demo/0.1.1/skills/provision-demo"]'; echo '{"changed":true}' > "$D/agent-docs/versions/0.1.0.json"; change two
+OUT="$(run)"; RC=$?
+if [ "$RC" = 0 ] && [ "$(warnings "$OUT")" = 1 ] && grep -q "::warning.*agent-docs/versions/0.1.0.json" <<<"$OUT"; then ok; else bad "rc=$RC out=$OUT"; fi
+
+t "warns once, naming the file, when an earlier version's docs file was deleted"
+new_repo; set_manifest 0.1.1 '["duplo.demo/0.1.1/skills/provision-demo"]'; rm "$D/agent-docs/versions/0.1.0.json"; change two
+OUT="$(run)"; RC=$?
+if [ "$RC" = 0 ] && [ "$(warnings "$OUT")" = 1 ] && grep -q "::warning.*agent-docs/versions/0.1.0.json" <<<"$OUT"; then ok; else bad "rc=$RC out=$OUT"; fi
+
+t "is quiet about a changed current version file under a path with non-ASCII letters"
+new_repo; git -C "$REPO" mv "$D" "$REPO/extensions/café"; git -C "$REPO" commit -qm rename; git -C "$REPO" switch -q main; git -C "$REPO" merge -q --ff-only pr; git -C "$REPO" switch -q -c pr3
+D="$REPO/extensions/café"; echo '{"changed":true}' > "$D/agent-docs/versions/0.1.0.json"; change two
+OUT="$(run)"; RC=$?
+if [ "$RC" = 0 ] && [ "$(warnings "$OUT")" = 0 ]; then ok; else bad "rc=$RC out=$OUT"; fi
 
 # frontend_lib <dependency spec>: the extension's frontend depends on ng-common-lib at that spec.
 frontend_lib() {

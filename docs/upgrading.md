@@ -100,6 +100,21 @@ Two things to know before reloading in a shared environment:
   working with no admin action, but users with narrow grants need the new node (and any named
   actions) granted before they can reach the resource again.
 
+## Adding agent docs to existing agents
+
+An upgrade does not change your agents, so none of them has agent docs yet. The build still works. The pull request
+check warns about each agent that has no `agent-docs/guide.md`.
+
+To add them, for each agent:
+
+1. Copy `agent-docs/guide.md` and `agent-docs/calls.json` from `samples/helloworld/` into the agent's folder.
+   Replace the guide's text and fill in `calls.json`. See
+   [reference/24-agent-docs.md](../.claude/skills/duplo-extension-dev/reference/24-agent-docs.md).
+2. Rebuild. The build writes `agent-docs/versions/<version>.json`.
+3. Commit the three files. Never change the file of an earlier version later: a fix needs a new version.
+
+An agent built by hand inside the platform does not get agent docs yet.
+
 ## Upgrading the vendored UI library
 
 The `@duplocloud-internal/ng-common-lib` tarball that samples build against is vendored, not fetched from a
