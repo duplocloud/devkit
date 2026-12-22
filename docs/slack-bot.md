@@ -11,8 +11,9 @@ None of them needs the extension to know Slack exists.
 
 ## MCP tools
 
-Every controller action with `[EndpointName("name")]` becomes an MCP tool named `name`. The agent behind the bot
-(and any other agent in a workspace) can call it.
+Every controller action with `[EndpointName("name")]` becomes an MCP tool. Its name starts with a short form of your
+extension id: `list_issues` in `com.duplocloud.issue-reporter` becomes `issue_reporter_list_issues`. Keep the whole
+name to 40 characters; a longer one is skipped. An action without `[EndpointName]` is not a tool.
 
 ```csharp
 [HttpGet("greeting")]
@@ -21,11 +22,23 @@ Every controller action with `[EndpointName("name")]` becomes an MCP tool named 
 public ActionResult<string> GetGreeting([FromQuery] string name = "world") => Ok($"Hello, {name}!");
 ```
 
-- Write the XML summary as if for the agent: it is the tool's description.
-- `[ReadOnlyForAgent]` lets the tool run without asking. Anything else asks first, unless you set
-  `[AgentApproval(Required = false)]`.
-- If a tool may answer `202` because a change waits for an approver, say so in its description, so the agent tells
-  the person.
+- Write the XML summary and remarks as if for the agent: together they are the tool's description. Use the
+  parameter names exactly as they appear in Swagger; the agent's call drops names it does not know.
+- Swagger is readable without signing in, so keep secrets out of summaries and remarks.
+
+Which tools ask first:
+
+| Action | Runs without asking |
+|---|---|
+| `[AgentApproval(Required = true)]` | Never |
+| `[AgentApproval(Required = false)]` | Yes |
+| Any `GET`, or `[ReadOnlyForAgent]` on another verb | Yes |
+| Anything else | Only if a skill in the thread lists the tool in `allowed-tools` |
+
+A `GET` that returns sensitive data needs `[AgentApproval(Required = true)]` to ask. When the bot's "Ask before
+sharing" setting is on, every tool asks.
+
+If a change waits for an approver, say so in the response's `message`. The agent sees the body, not the `202` status.
 
 See the helloworld template (`templates/helloworld/backend/HelloWorldController.cs`) and
 [18 — access control](../.claude/skills/duplo-extension-dev/reference/18-access-control.md).

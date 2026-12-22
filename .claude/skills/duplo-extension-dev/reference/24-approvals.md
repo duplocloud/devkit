@@ -33,8 +33,15 @@ Base, for each resource in your manifest (`resources[].restSegment`):
 
 - Answer the usual envelope: `{ "success": true, "data": … }`. `data` is a list for the first call, one request for
   the other two.
-- **No approvals in this resource?** Answer `404` on `{base}/approvals`. The bot asks once per extension version, and
-  any other `4xx`, or an answer that is not a list, means "none" until the extension version changes. A `5xx`, `429` or network error is retried after 1, 2, 4, 8 and 16 minutes, then every 30 minutes.
+- **No approvals in this resource?** Answer `404` on `{base}/approvals`. The bot asks in each workspace it uses:
+
+| Answer to the first question | The bot asks again |
+|---|---|
+| A list | It keeps polling |
+| `403` or `404` | After 10 minutes |
+| `401`, `429`, `5xx` or a network error | After 1, 2, 4, 8 and 16 minutes, then every 30 minutes |
+| Any other `4xx`, or a `2xx` that is not a list | When the extension version changes |
+
 - List returns only `pending` requests. A request that is no longer listed is read once by the bot and its cards are closed.
 - `ApprovalPaths.List`, `ApprovalPaths.One(id)` and `ApprovalPaths.Decision(id)` give the suffixes.
 
@@ -97,10 +104,13 @@ POST {base}/approvals/{approvalId}/decision
 
 | Status | Meaning | What happens |
 |---|---|---|
+| `400` | The choice or comment is not accepted. | Your `message` is shown privately to the person who clicked, and the card stays open. |
 | `403` | This person may not do that. | Your `message` is shown privately to the person who clicked. |
-| `404` | The request is gone. | The cards say it no longer exists. |
+| `404` | The request is gone. | The cards close and say it no longer exists. |
 | `409` | Already decided. | Your `message` is shown privately to the person who clicked, and the bot reads the request and updates every card once. |
 
+- Send errors in the envelope: `{ "success": false, "message": "…" }`. A `404` without it is read as "the extension is
+  not loaded right now", and the cards stay open.
 - Check who may approve yourself, from the caller's own token. The bot does not.
 
 ## What the bot does with it
