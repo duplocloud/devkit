@@ -21,13 +21,14 @@ name to 40 characters; a longer one is skipped, and so is a name already taken. 
 ```csharp
 [HttpGet("greeting")]
 [EndpointName("get_greeting")]
-[ReadOnlyForAgent]
 public ActionResult<string> GetGreeting([FromQuery] string name = "world") => Ok($"Hello, {name}!");
 ```
 
 - Write the XML summary and remarks as if for the agent: together they are the tool's description. Use the
   parameter names exactly as they appear in Swagger; the agent's call drops names it does not know.
 - Swagger is readable without signing in, so keep secrets out of summaries and remarks.
+- An existing extension needs the current build script, or its tools have no description. Run
+  `./scripts/upgrade_dev_kit.sh` first.
 
 Which tools ask first:
 
@@ -45,6 +46,12 @@ A `GET` that returns sensitive data needs `[AgentApproval(Required = true)]` to 
 sharing" setting is on, every extension tool asks.
 
 If a change waits for an approver, say so in the response's `message`. The agent sees the body, not the `202` status.
+Put `[AgentApproval(Required = false)]` on such an action. Otherwise the person in the thread is asked first, and then
+the approver again.
+
+An existing extension does not have these two attributes yet. Copy `ReadOnlyForAgentAttribute.cs` and
+`AgentApprovalAttribute.cs` from the helloworld template's `backend/` folder into its own, and set your
+namespace in them.
 
 See the helloworld template (`templates/helloworld/backend/HelloWorldController.cs`) and
 [18 — access control](../.claude/skills/duplo-extension-dev/reference/18-access-control.md).

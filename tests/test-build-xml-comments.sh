@@ -55,14 +55,17 @@ if [ -f "$ZIP" ]; then
 fi
 
 # A copy of the template that treats warnings as errors, keeps CS0169 muted in its own NoWarn, and carries a
-# malformed /// comment. EXTRA_CODE adds one more line to the class file.
+# malformed /// comment and one of each other doc-comment mistake. EXTRA_CODE adds one more line to the class file.
 twae_build() {
   rm -rf "$EXT2"; cp -R "$TEMPLATE" "$EXT2"
   rm -rf "$EXT2/dist" "$EXT2/backend/obj" "$EXT2/backend/bin" "$EXT2/frontend/node_modules" "$EXT2/frontend/dist"
   sed -i.bak 's|<Nullable>enable</Nullable>|<Nullable>enable</Nullable><TreatWarningsAsErrors>true</TreatWarningsAsErrors><NoWarn>$(NoWarn);CS0169</NoWarn>|' \
     "$EXT2/backend/Duplo.Extension.HelloWorld.csproj" && rm -f "$EXT2/backend/Duplo.Extension.HelloWorld.csproj.bak"
   printf '%s\n' 'namespace Duplo.Extension.HelloWorld;' '/// <summary>Malformed <b> comment</summary>' \
-    'internal sealed class DocProbe { private int _unused; '"${EXTRA_CODE:-}"' }' > "$EXT2/backend/DocProbe.cs"
+    'internal sealed class DocProbe { private int _unused; '"${EXTRA_CODE:-}" \
+    '/// <summary><paramref name="nope"/> <see cref="Not A Name("/></summary>' \
+    '/// <typeparam name="T">t</typeparam><typeparam name="X">x</typeparam>' \
+    'public void G<T, U>() {' '/// misplaced' '} }' > "$EXT2/backend/DocProbe.cs"
   env -u ARMDOT_LICENSE_FILE_PATH DUPLO_TARGET=remote DUPLO_HOST=http://stub.invalid DUPLO_TOKEN=t \
     DUPLO_SDK_VERSIONS="$SDK_VERSION" "$ROOT/scripts/build-extension.sh" --native "$EXT2" > "$TMP/build2.log" 2>&1
   RC2=$?

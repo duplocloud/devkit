@@ -39,7 +39,6 @@ public class HelloWorldsController : ResourcesController<HelloWorld, HelloWorldS
 
     /// <summary>Returns a greeting for the given name.</summary>
     [HttpGet("greeting")]
-    [EndpointName("get_greeting")]
-    [ReadOnlyForAgent] // Read-only actions run without approval; see AgentApprovalAttribute to override.
+    [EndpointName("get_greeting")] // A GET runs without approval; see AgentApprovalAttribute to override.
     public ActionResult<string> GetGreeting([FromQuery] string name = "world") => Ok($"Hello, {name}!");
 }

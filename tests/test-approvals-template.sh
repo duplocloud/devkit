@@ -56,6 +56,9 @@ Check("absolute link -> 'link.url'", Has(ApprovalContract.Validate(abs), "link.u
 var closed = Load(); closed.State = ApprovalStates.Closed; closed.Result = null;
 Check("closed without result -> 'result'", Has(ApprovalContract.Validate(closed), "result"));
 
+var badResult = Load(); badResult.State = ApprovalStates.Closed; badResult.Result = new() { Label = "Done", Type = "maybe" };
+Check("closed with a bad result type -> 'result.type'", Has(ApprovalContract.Validate(badResult), "result.type"));
+
 var badIdReq = Load(); badIdReq.Id = "a b";
 Check("bad request id -> 'id'", Has(ApprovalContract.Validate(badIdReq), "id must"));
 
