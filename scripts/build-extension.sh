@@ -36,7 +36,18 @@ DIR="${1:?usage: build-extension.sh [--native] [--validate-only] <extension-dir>
 DIR="${DIR%/}"
 # shellcheck source=scripts/_naming.sh
 source "$(dirname "$0")/_naming.sh"      # → naming_gate, the agent naming rules (needed by --validate-only too)
+# Empty (the default) keeps today's single build from the running host's SDK, stamped with its digest, at
+# dist/agent.zip. A non-empty DUPLO_SDK_VERSIONS (one per line, or comma-separated) builds one bundle per
+# version, each restored from the package feed (nuget.config's nuget.org source) rather than a host, so no
+# DUPLO_HOST is needed to build. Each goes to dist/sdk-<version>/agent.zip, which is what the release action
+# walks. The release action hands the list over one per line, so a repository variable holds that form too.
+SDK_VERSIONS=()
+for v in $(printf '%s' "${DUPLO_SDK_VERSIONS:-}" | tr ',' ' '); do
+  [ -n "$v" ] && SDK_VERSIONS+=("$v")
+done
 if [ "$VALIDATE_ONLY" != 1 ]; then
+  # A feed build never reads the host, so an unset DUPLO_HOST or DUPLO_TOKEN is not a refusal there.
+  [ "${#SDK_VERSIONS[@]}" -eq 0 ] || _HOST_OPTIONAL=1
   # shellcheck source=scripts/_target.sh
   source "$(dirname "$0")/_target.sh"   # → BASE_URL (+ TOKEN) from .env / env per DUPLO_TARGET
   # shellcheck source=scripts/_sdk_digest.sh
@@ -150,16 +161,6 @@ echo "    agent-spec decrypt check OK"
 [ "$VALIDATE_ONLY" != 1 ] || exit 0
 
 # --- Which SDKs to build against. ----------------------------------------------------------------------------
-# Empty (the default) keeps today's single build from the running host's SDK, stamped with its digest, at
-# dist/agent.zip. A non-empty DUPLO_SDK_VERSIONS (one per line, or comma-separated) builds one bundle per
-# version, each restored from the package feed (nuget.config's nuget.org source) rather than a host, so no
-# DUPLO_HOST is needed to build. Each goes to dist/sdk-<version>/agent.zip, which is what the release action
-# walks. The release action hands the list over one per line, so a repository variable holds that form too.
-SDK_VERSIONS=()
-for v in $(printf '%s' "${DUPLO_SDK_VERSIONS:-}" | tr ',' ' '); do
-  [ -n "$v" ] && SDK_VERSIONS+=("$v")
-done
-
 # The SDK's reference assemblies fix the runtime an extension has to target: 1.2.0 moved the host to .NET 10, and an
 # assembly built for net10.0 does not load on a .NET 8 host, while one built for net8.0 loads on both. The target
 # framework therefore follows the SDK version rather than the csproj, so one checkout builds for whichever host it

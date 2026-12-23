@@ -98,8 +98,10 @@ needs a DuploCloud credential.
    both or neither. With both, every build is signed as described under "Signing a build". With neither, the
    build ships plain and unsigned, and the run still completes.
 
-The build itself still takes its SDK from a running platform, so the repository also holds `DUPLO_HOST`
-and `DUPLO_TOKEN`, the same secrets Agent CI uses.
+The build takes its SDK from a running platform unless `DUPLO_SDK_VERSIONS` is set, so a repository that
+builds from a host also holds `DUPLO_HOST` and `DUPLO_TOKEN`, the same secrets Agent CI uses. With the variable
+set, as a repository or organization variable, the build restores each listed SDK from nuget.org and needs
+neither.
 
 ### What each run produces
 
@@ -285,8 +287,8 @@ the flow needs both, and the release job says which is missing before the build.
 - **The per-repository secret grants.** `CONSOLE_SIGNING_KEY` and `CONSOLE_API_KEY` are organization secrets
   granted per repository, so an organization admin adds the repository to their lists. `CONSOLE_SIGNING_CERT`,
   `EXTENSION_PUBLISHER_ROLE_ARN` and `ARMDOT_LICENSE_KEY` are organization-wide and need nothing. `DUPLO_HOST`
-  and `DUPLO_TOKEN` stay the repository's own; the token expires, so a release that fails at "Fetching SDK
-  feed" with a 401 needs a fresh one.
+  and `DUPLO_TOKEN` stay the repository's own and are read only when `DUPLO_SDK_VERSIONS` is empty. The token
+  expires, so a host build that fails at "Fetching SDK feed" with a 401 needs a fresh one.
 
 ### The host's SDK line
 
