@@ -1,0 +1,6 @@
+<!-- Added to the extension's own NoWarn so doc-comment warnings never fail a TreatWarningsAsErrors build. -->
+<Project>
+  <PropertyGroup>
+    <NoWarn>$(NoWarn);CS1570;CS1572;CS1573;CS1574;CS1584;CS1587;CS1591;CS1711;CS1712;CS1734</NoWarn>
+  </PropertyGroup>
+</Project>
