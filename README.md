@@ -33,8 +33,11 @@ git clone https://github.com/duplocloud/devkit my-agent && cd my-agent
 ./run.sh
 ```
 
-First run asks for an admin **email** — a work or personal address you can read right now (privacy-relay
-and disposable domains are not accepted) — and DuploCloud emails you a **verification link**. Click it and the run continues on its own, then
+First run gets your license through a **browser sign-in**, the way `gh auth login` does it: it prints a one-time
+code, then **Press Enter to open https://console.duplocloud.com/device/ in your browser** (with no browser, as
+over SSH or with `-y`, it just prints the URL). Type the code on that page and confirm your email there — a work or personal address you can read right now
+(privacy-relay and disposable domains are not accepted), proved with a code DuploCloud emails you — and the run
+continues on its own. That email becomes your admin login. It then
 asks for a **password** and an **LLM provider** and brings the stack up, registering your chosen provider's
 model as the **System default LLM**. Sign in at
 **<http://localhost:4210>**.
