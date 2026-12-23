@@ -52,9 +52,12 @@ for a in "$@"; do
   esac
   prev="$a"
 done
-case "$*" in *load-bundle*)
-  [ -n "$out" ] && { cat "$STUB/body" 2>/dev/null || true; } > "$out"
-  printf '%s' "$(cat "$STUB/http" 2>/dev/null || echo 200)" ;;
+case "$*" in
+  # The probe in scripts/_target.sh: a platform with the agent names answers sdk-version, an older one has no such route.
+  *agent-studio/sdk-version*) if [ -f "$STUB/agent-platform" ]; then printf '{"version":"1.4.0"}\n200'; else printf '\n404'; fi ;;
+  *load-bundle*)
+    [ -n "$out" ] && { cat "$STUB/body" 2>/dev/null || true; } > "$out"
+    printf '%s' "$(cat "$STUB/http" 2>/dev/null || echo 200)" ;;
 esac
 SH
 chmod +x "$TMP/bin/docker" "$TMP/bin/curl"
@@ -132,6 +135,20 @@ if [ "$RC" = 0 ] && posted; then ok; else bad "rc=$RC: $OUT"; fi
 t "on a remote target"
 run "$ZIP" DUPLO_TARGET=remote DUPLO_HOST=https://remote.example DUPLO_TOKEN=fixture
 if [ "$RC" = 0 ] && grep -q 'https://remote.example/v1/aiservicedesk/admin/extensions/load-bundle' "$STUB/curl.log"
+then ok; else bad "rc=$RC: $OUT"; fi
+
+t "on a remote platform that has the agent names, loads through admin/agents"
+touch "$STUB/agent-platform"
+run "$ZIP" DUPLO_TARGET=remote DUPLO_HOST=https://remote.example DUPLO_TOKEN=fixture
+if [ "$RC" = 0 ] && grep -q 'https://remote.example/v1/aiservicedesk/admin/agents/load-bundle' "$STUB/curl.log" \
+   && ! grep -q 'admin/extensions' "$STUB/curl.log"
+then ok; else bad "rc=$RC: $OUT"; fi
+rm -f "$STUB/agent-platform"
+
+t "on a remote platform that predates the agent names, loads through admin/extensions"
+run "$ZIP" DUPLO_TARGET=remote DUPLO_HOST=https://remote.example DUPLO_TOKEN=fixture
+if [ "$RC" = 0 ] && grep -q 'https://remote.example/v1/aiservicedesk/admin/extensions/load-bundle' "$STUB/curl.log" \
+   && ! grep -q 'admin/agents' "$STUB/curl.log"
 then ok; else bad "rc=$RC: $OUT"; fi
 
 rm -f "$STUB/up"

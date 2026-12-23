@@ -52,10 +52,20 @@ PORT=$(env STUDIO_PORT); PORT="${PORT:-60021}"
 LBASE="http://localhost:$PORT"; LTOK=$(env DUPLO_ADMIN_TOKEN)
 RBASE=$(env DUPLO_HOST); RTOK=$(env DUPLO_TOKEN)
 echo "DUPLO_TARGET=$TARGET"
-echo -n "local  ($LBASE): "; curl -fsS -o /dev/null -w "%{http_code}\n" -H "Authorization: Bearer $LTOK" \
-  "$LBASE/v1/aiservicedesk/extensions/sdk-version" 2>/dev/null || echo "down"
-if [ -n "$RBASE" ]; then echo -n "remote ($RBASE): "; curl -fsS -o /dev/null -w "%{http_code}\n" \
-  -H "Authorization: Bearer $RTOK" "$RBASE/v1/aiservicedesk/extensions/sdk-version" 2>/dev/null || echo "unreachable"
+# agent-studio is the current route name; a platform that predates it serves the same endpoint as extensions/.
+# Success prints 200; failure prints the status each name answered (401 = bad token, 404 = no such route, 000 = no
+# connection), so "down" is never shown without the reason.
+up() {
+  local P c seen=""
+  for P in agent-studio extensions; do
+    c=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $2" "$1/v1/aiservicedesk/$P/sdk-version" 2>/dev/null)
+    case "$c" in 2??) echo "$c"; return 0 ;; esac
+    seen="$seen $P=${c:-000}"
+  done
+  echo -n "$seen "; return 1
+}
+echo -n "local  ($LBASE): "; up "$LBASE" "$LTOK" || echo "down"
+if [ -n "$RBASE" ]; then echo -n "remote ($RBASE): "; up "$RBASE" "$RTOK" || echo "unreachable"
 fi
 ```
 
@@ -68,7 +78,7 @@ Decide the target with the user:
   - **This machine** → ensure `DUPLO_TARGET=local` in `.env`; continue.
   - **Elsewhere** → set `DUPLO_TARGET=remote` + `DUPLO_HOST`/`DUPLO_TOKEN` in `.env`; continue.
 
-Then **confirm the chosen target is reachable** (200 from `<base>/v1/aiservicedesk/extensions/sdk-version`
+Then **confirm the chosen target is reachable** (200 from `<base>/v1/aiservicedesk/agent-studio/sdk-version`, or `…/extensions/sdk-version` on an older platform,
 with its token) before proceeding. For the rest of this command resolve `BASE`/`TOKEN` the way `scripts/_target.sh`
 does: local → `http://localhost:$STUDIO_PORT` + `DUPLO_ADMIN_TOKEN`; remote → `DUPLO_HOST` + `DUPLO_TOKEN`. The
 `scripts/` read the same flag, so they target whatever you set here.
