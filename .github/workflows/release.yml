@@ -14,14 +14,14 @@
 # organizations a push to dev or rc runs nothing here, since the console it would reach is Duplo's.
 #
 # This file ships with the dev-kit. After scripts/init-project.sh makes the repo yours, set these repo secrets
-# (same as Agent CI): DUPLO_HOST + DUPLO_TOKEN, and CONSOLE_API_KEY, the console key the action registers versions
-# with. Outside Duplo's organizations that key belongs to your console team, so set the repo variable CONSOLE_TEAM to
-# the team's slug as well; the action then uses the team's own routes. By default the build fetches the host SDK feed
-# from DUPLO_HOST, which must be reachable from CI (a public DuploCloud, not localhost), and releases the one bundle
-# that host loads. With the repo variable DUPLO_SDK_VERSIONS set (comma-separated or one per line), the action builds one bundle
+# (same as Agent CI): DUPLO_HOST + DUPLO_TOKEN when DUPLO_SDK_VERSIONS is empty, and CONSOLE_API_KEY, the console key
+# the action registers versions with. Outside Duplo's organizations that key belongs to your console team, so set the
+# repo variable CONSOLE_TEAM to the team's slug as well; the action then uses the team's own routes. By default the
+# build fetches the host SDK feed from DUPLO_HOST, which must be reachable from CI (a public DuploCloud, not
+# localhost), and releases the one bundle that host loads. With the repo variable DUPLO_SDK_VERSIONS set (comma-separated or one per line), the action builds one bundle
 # per listed SDK version from the package feed and cuts one release per bundle, since a host loads only a bundle whose
-# sdkVersion equals its own. This workflow still requires DUPLO_HOST and DUPLO_TOKEN either way: it forces
-# DUPLO_TARGET=remote and checks both before the build. Turn on immutable releases in the repository's settings, too;
+# sdkVersion equals its own, and that build needs no DUPLO_HOST or DUPLO_TOKEN. With the variable empty the build takes
+# the SDK from the host, so this workflow checks both before it runs. Turn on immutable releases in the repository's settings, too;
 # the action warns on every release that lands mutable.
 #
 # In Duplo's own organizations (duplocloud, duplocloud-internal) the action also requires the signing key, the
@@ -115,9 +115,13 @@ jobs:
           RELEASE_BOT_SECRET_NAME: ${{ github.repository_owner == 'duplocloud' && 'RELEASE_BOT_GITHUB_TOKEN_INTERNAL' || 'RELEASE_BOT_GITHUB_TOKEN' }}
           EXTENSION_PUBLISHER_ROLE_ARN: ${{ vars.EXTENSION_PUBLISHER_ROLE_ARN }}
           CONSOLE_TEAM: ${{ vars.CONSOLE_TEAM }}
+          DUPLO_SDK_VERSIONS: ${{ vars.DUPLO_SDK_VERSIONS }}
         run: |
           missing=()
-          for v in DUPLO_HOST DUPLO_TOKEN; do [ -n "${!v:-}" ] || missing+=("$v"); done
+          # A build from the SDK feed needs no host. Only a host build, with DUPLO_SDK_VERSIONS empty, needs both.
+          if [ -z "${DUPLO_SDK_VERSIONS:-}" ]; then
+            for v in DUPLO_HOST DUPLO_TOKEN; do [ -n "${!v:-}" ] || missing+=("$v"); done
+          fi
           if [ "$PROD" = true ]; then
             [ -n "${CONSOLE_API_KEY:-}" ] || missing+=(CONSOLE_API_KEY)
             case "$GITHUB_REPOSITORY_OWNER" in
@@ -137,7 +141,7 @@ jobs:
           fi
           [ ${#missing[@]} -eq 0 ] && exit 0
           echo "::error::This release needs ${missing[*]} set as repository or organization secrets and variables. The" \
-            "DUPLO_* secrets name the host the build takes its SDK from, the console key registers the version (CONSOLE_API_KEY" \
+            "DUPLO_* secrets name the host the build takes its SDK from when DUPLO_SDK_VERSIONS is empty, the console key registers the version (CONSOLE_API_KEY" \
             "on main, CONSOLE_DEV_API_KEY on dev and rc), CONSOLE_TEAM names the console team that key belongs to outside" \
             "DuploCloud's organizations, and in those organizations the signing and license values for that side, the release" \
             "bot token and, on main, the role variable are required. See docs/releasing-extensions.md."
