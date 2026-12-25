@@ -16,6 +16,9 @@
 #     older portals need below 0.5.1.
 #   - the built bundle is over EXTENSION_MAX_BYTES bytes (default 268435456), which the release job refuses to
 #     publish. Checked only after a build.
+#   - the built bundle's manifest carries no real sdkVersion, or one that cannot form a bucket key, both of which the
+#     release job refuses. In one of Duplo's organizations, an sdkVersion that is not strict semver, which the signer
+#     refuses. Checked only after a build.
 #   - in one of Duplo's organizations, manifest.version is not strict semver (MAJOR.MINOR.PATCH[-pre], no +build),
 #     the same rule scripts/extension-sign.py enforces before it signs a build.
 #
@@ -26,6 +29,9 @@ shopt -s nullglob
 
 duplo_org() { case "${GITHUB_REPOSITORY_OWNER:-}" in duplocloud|duplocloud-internal) return 0 ;; *) return 1 ;; esac; }
 max_bytes="${EXTENSION_MAX_BYTES:-268435456}"
+# The charset the release job needs for a tag and a bucket key, and the semver the signer needs in Duplo's organizations.
+key_re='^[A-Za-z0-9][A-Za-z0-9._-]*$'
+semver_re='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$'
 
 base_ref="${1:-origin/${GITHUB_BASE_REF:?usage: check-extension-pr.sh <base-ref>}}"
 base="$(git merge-base "$base_ref" HEAD)"
@@ -46,9 +52,9 @@ for m in extensions/*/manifest.json extension/*/manifest.json extension/manifest
   fi
 
   for v in "$(jq -r '.id' "$m")" "$version"; do
-    [[ "$v" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || warn "$m" "$dir — '$v' cannot form a bucket key, so the release job refuses to publish it."
+    [[ "$v" =~ $key_re ]] || warn "$m" "$dir — '$v' cannot form a bucket key, so the release job refuses to publish it."
   done
-  if duplo_org && ! [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$ ]]; then
+  if duplo_org && ! [[ "$version" =~ $semver_re ]]; then
     warn "$m" "$dir — version '$version' is not strict semver (MAJOR.MINOR.PATCH[-pre], no +build), which scripts/extension-sign.py refuses to sign in Duplo's organizations."
   fi
   jq -e '(.resources // []) | length > 0' "$m" >/dev/null \
@@ -77,6 +83,15 @@ for m in extensions/*/manifest.json extension/*/manifest.json extension/manifest
     [ -f "$zip" ] || continue
     [ "$(wc -c < "$zip")" -le "$max_bytes" ] \
       || warn "$m" "$dir builds a bundle over $max_bytes bytes ($zip), which the release job refuses."
+    # The sdkVersion exists only in the built manifest, stamped by the build from the SDK it compiled against.
+    sdk="$(unzip -p "$zip" manifest.json 2>/dev/null | jq -r '.sdkVersion // empty' 2>/dev/null || true)"
+    if [ -z "$sdk" ] || [[ "$sdk" == REPLACED_BY_SKILL* ]]; then
+      warn "$m" "$dir builds a bundle with no real sdkVersion ($zip), which the release job refuses. Build it with scripts/build-extension.sh."
+    elif ! [[ "$sdk" =~ $key_re ]]; then
+      warn "$m" "$dir — sdkVersion '$sdk' in $zip cannot form a bucket key, so the release job refuses to publish it."
+    elif duplo_org && ! [[ "$sdk" =~ $semver_re ]]; then
+      warn "$m" "$dir — sdkVersion '$sdk' in $zip is not strict semver (MAJOR.MINOR.PATCH[-pre], no +build), which scripts/extension-sign.py refuses to sign in Duplo's organizations."
+    fi
     entries="$(unzip -Z1 "$zip")"
     if grep -qx 'fe/remoteEntry.js' <<<"$entries" && ! grep -qx 'fe/remoteEntry.json' <<<"$entries"; then
       warn "$m" "$dir builds a webpack frontend (fe/remoteEntry.js in $zip). Its pages do not open on hosts that load Native Federation remotes. \
