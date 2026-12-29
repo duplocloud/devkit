@@ -1,6 +1,6 @@
 # Hello World — canonical typed agent
 
-This is the **worked reference** the `duplo-extension-dev` skill copies and adapts. It is the smallest
+This is the **worked reference** the `duplo-agent-dev` skill copies and adapts. It is the smallest
 complete, buildable, loadable DuploCloud agent that behaves as a **first-class resource**: a real C#
 `ResourcesController` + service + entity (its own Mongo collection + REST route), an Angular 22
 Native-Federation remote (list/add/view), and a provisioning skill. The upload endpoint compiles
@@ -39,8 +39,11 @@ The example resource takes `firstName` + `lastName` and produces `fullName`, per
 
 ```bash
 # 1. SDK feed — pin the agent to the host's exact SDK version
-SDK_VER=$(curl -fsS -H "Authorization: Bearer $TOKEN" "$DUPLO_BASE/v1/aiservicedesk/extensions/sdk-version" | jq -r .version)
-curl -fsS -H "Authorization: Bearer $TOKEN" "$DUPLO_BASE/v1/aiservicedesk/extensions/sdk-bundle" -o /tmp/sdk.zip
+# agent-studio is the current route name; a platform that predates it serves the same endpoints as extensions/
+SEG=agent-studio
+curl -fsS -o /dev/null -H "Authorization: Bearer $TOKEN" "$DUPLO_BASE/v1/aiservicedesk/$SEG/sdk-version" || SEG=extensions
+SDK_VER=$(curl -fsS -H "Authorization: Bearer $TOKEN" "$DUPLO_BASE/v1/aiservicedesk/$SEG/sdk-version" | jq -r .version)
+curl -fsS -H "Authorization: Bearer $TOKEN" "$DUPLO_BASE/v1/aiservicedesk/$SEG/sdk-bundle" -o /tmp/sdk.zip
 unzip -o /tmp/sdk.zip -d backend/sdk-packages
 
 # 2. Backend DLL. The SDK is compile-only, but publish still copies its whole transitive closure
@@ -63,12 +66,13 @@ rm -f agent.zip   # zip updates in place — drop the stale archive first so the
 ( cd pkg && zip -r ../agent.zip . )
 
 # 5. Upload the bundle — the studio unpacks + hot-loads the DLL
-curl -fsS -X POST "$DUPLO_BASE/v1/aiservicedesk/user/data/workspaces/$WS/environment/extension-studio/$ID/load-bundle" \
+# environment/agent-studio; on a platform that predates the agent names the same endpoint is environment/extension-studio
+curl -fsS -X POST "$DUPLO_BASE/v1/aiservicedesk/user/data/workspaces/$WS/environment/agent-studio/$ID/load-bundle" \
   -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/zip" --data-binary @agent.zip
 ```
 
-See the skill entry point `../../.claude/skills/duplo-extension-dev/SKILL.md` for the full build+load
-flow (in-platform and local), and the framework docs in `../../.claude/skills/duplo-extension-dev/reference/` — `01-architecture.md`, `02-authoring-guide.md`, `03-base-classes.md`,
+See the skill entry point `../../.claude/skills/duplo-agent-dev/SKILL.md` for the full build+load
+flow (in-platform and local), and the framework docs in `../../.claude/skills/duplo-agent-dev/reference/` — `01-architecture.md`, `02-authoring-guide.md`, `03-base-classes.md`,
 `04-hooks.md`, `05-custom-actions.md`, `06-registration.md`.
 
 ## Load the frontend into a local portal without uploading a bundle

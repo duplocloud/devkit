@@ -131,7 +131,7 @@ for each `docker compose` above.
 A host loads only a bundle built against its own SDK version: the loader rejects a bundle whose `manifest.json`
 `sdkVersion` differs from the SDK the host runs, so an agent that has to run on hosts at different versions
 ships one bundle per version
-([why exactness matters](.claude/skills/duplo-extension-dev/reference/06-registration.md#sdk-version-pinning--why-exactness-matters)).
+([why exactness matters](.claude/skills/duplo-agent-dev/reference/06-registration.md#sdk-version-pinning--why-exactness-matters)).
 By default `build-extension.sh` takes the SDK from the running host and builds the one bundle that host loads,
 at `dist/agent.zip`. To build for several versions, name them and the build takes each SDK from the package
 feed instead, with no host at all:
@@ -152,7 +152,7 @@ written to `dist/agent.zip`, and a bundle for a version no longer listed is remo
 A feed build needs no `.env` and no `DUPLO_HOST` or `DUPLO_TOKEN`, since it never calls a host. Those are needed
 only to deploy. `./scripts/deploy-all.sh` reads the host's SDK version and hands it the one bundle stamped with
 that version, and fails when no built bundle matches, so the version a host reports at
-`GET /v1/aiservicedesk/extensions/sdk-version` has to be in the list. In CI the same list is the repository
+`GET /v1/aiservicedesk/agent-studio/sdk-version` (`…/extensions/sdk-version` on a platform that predates the agent names) has to be in the list. In CI the same list is the repository
 variable `DUPLO_SDK_VERSIONS`; see [CLI reference](docs/cli-reference.md#ci-workflows).
 
 ## Documentation

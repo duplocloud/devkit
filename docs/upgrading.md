@@ -83,7 +83,7 @@ member can CRUD the resource, and it never appears in the permission-set editor)
 the scaffold now declare their nodes, so newly-created agents opt in by default —
 `[AccessControl(Parent = typeof(Workspace), ParentIdProperty = "OwnerWorkspaceId")]` on top-level
 resources, `[AccessControl(Parent = typeof(<ParentEntity>), ParentIdProperty = "Spec.ParentId")]`
-on children (see `.claude/skills/duplo-extension-dev/reference/18-access-control.md`).
+on children (see `.claude/skills/duplo-agent-dev/reference/18-access-control.md`).
 
 An upgrade never edits your code under `extensions/`, so an existing agent does **not** gain the
 declaration automatically, and nothing forces it. To opt in: add the attribute (plus
@@ -94,7 +94,7 @@ Two things to know before reloading in a shared environment:
 
 - The attribute compiles only against a host whose SDK ships the access-control types; on an older
   host the build fails with `CS0246: AccessControl not found` — upgrade the host first. Check what
-  yours serves with `GET /v1/aiservicedesk/extensions/sdk-bundle`.
+  yours serves with `GET /v1/aiservicedesk/agent-studio/sdk-bundle` (`…/extensions/sdk-bundle` on a platform that predates the agent names).
 - Opting in is a behavior change for non-admin users: permission sets with a broad workspace grant
   (ALL verbs, "applies to whole subtree" — including every set migrated from the legacy model) keep
   working with no admin action, but users with narrow grants need the new node (and any named

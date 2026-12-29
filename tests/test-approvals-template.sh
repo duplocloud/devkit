@@ -3,19 +3,19 @@
 # round-trips with the same camelCase keys, and Validate() reports each broken rule. Uses host dotnet and a temp project.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
-DIR=.claude/skills/duplo-extension-dev/templates/approvals
+DIR=.claude/skills/duplo-agent-dev/templates/approvals
 CS="$PWD/$DIR/ApprovalContract.cs"; EX="$PWD/$DIR/approval-request.example.json"
 PASS=0; FAIL=0
 ok()  { echo "  ok: $1"; PASS=$((PASS+1)); }
 bad() { echo "  FAIL: $1"; FAIL=$((FAIL+1)); }
 
 echo "approvals template:"
-for f in "$CS" "$EX" docs/slack-bot.md .claude/skills/duplo-extension-dev/reference/24-approvals.md; do
+for f in "$CS" "$EX" docs/slack-bot.md .claude/skills/duplo-agent-dev/reference/24-approvals.md; do
   [ -f "$f" ] && ok "$f exists" || bad "$f is missing"
 done
 [ "$FAIL" = 0 ] || { echo "FAIL ($FAIL missing)"; exit 1; }
 
-grep -q '24-approvals.md' .claude/skills/duplo-extension-dev/SKILL.md && ok "SKILL.md links 24-approvals.md" || bad "SKILL.md link"
+grep -q '24-approvals.md' .claude/skills/duplo-agent-dev/SKILL.md && ok "SKILL.md links 24-approvals.md" || bad "SKILL.md link"
 grep -q 'slack-bot.md' docs/README.md && ok "docs/README.md links slack-bot.md" || bad "docs/README.md link"
 grep -q '24-approvals.md' docs/slack-bot.md && ok "slack-bot.md links 24-approvals.md" || bad "slack-bot.md link"
 

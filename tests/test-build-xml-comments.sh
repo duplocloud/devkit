@@ -12,7 +12,7 @@ bad() { echo "FAIL: $1"; FAIL=$((FAIL+1)); }
 
 ROOT="$PWD"
 SDK_VERSION="${SDK_VERSION:-1.1.13}"
-TEMPLATE=".claude/skills/duplo-extension-dev/templates/helloworld"
+TEMPLATE=".claude/skills/duplo-agent-dev/templates/helloworld"
 EXT="samples/.test-build-xml-comments"
 EXT2="samples/.test-build-xml-comments-twae"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP" "$EXT" "$EXT2"' EXIT

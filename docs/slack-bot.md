@@ -54,7 +54,7 @@ An existing extension does not have these two attributes yet. Copy `ReadOnlyForA
 namespace in them.
 
 See the helloworld template (`templates/helloworld/backend/HelloWorldController.cs`) and
-[18 — access control](../.claude/skills/duplo-extension-dev/reference/18-access-control.md).
+[18 — access control](../.claude/skills/duplo-agent-dev/reference/18-access-control.md).
 
 ## Skills
 
@@ -68,4 +68,4 @@ when none does.
 
 Your extension can hold a request until a person approves it. The bot shows it as a card in Slack, with the buttons you
 choose and an optional comment box. The paths, types to copy, request shape and error codes are in
-[24 — approvals](../.claude/skills/duplo-extension-dev/reference/24-approvals.md).
+[24 — approvals](../.claude/skills/duplo-agent-dev/reference/24-approvals.md).

@@ -4,7 +4,7 @@
 # The platform shares one runtime across all agents, so every customer-facing name MUST be namespaced under
 # extensions/ (and Mongo collections under extension_). A non-conforming bundle silently collides with built-ins at
 # runtime (e.g. a clouds/ FE route resolves to the built-in module → blank page). See
-# .claude/skills/duplo-extension-dev/reference/00-naming.md
+# .claude/skills/duplo-agent-dev/reference/00-naming.md
 #
 # One exception: an agent that takes over an existing built-in feature keeps that feature's customer URLs and
 # collections, declared in its manifest as  "naming": { "legacy": true, "reason": "<why>" }. That skips only the
@@ -75,13 +75,15 @@ naming_gate() {
         echo "  ✗ [BsonCollection(\"$name\")] must be prefixed 'extension_' (e.g. extension_$name)" >&2; viol=1 ;;
       esac
     done < <(grep -rhoE 'BsonCollection\("[^"]*"\)' "$DIR/backend" 2>/dev/null || true)
+    # The platform's own environment routes end at a name boundary: 'agent-studio' / 'extension-studio' alone or followed by
+    # '/', a quote or the end of the line, but never by more name characters ('agent-studio-evil' is another route).
     while IFS= read -r r; do
-      printf '%s' "$r" | grep -qE 'environment/(extensions/|extension-studio)' && continue
+      printf '%s' "$r" | grep -qE 'environment/(extensions/|(extension-studio|agent-studio)([^A-Za-z0-9_-]|$))' && continue
       echo "  ✗ controller route not under 'environment/extensions/': $r" >&2; viol=1
     done < <(grep -rhoE 'Route\("[^"]*environment/[^"]*"\)' "$DIR/backend" 2>/dev/null || true)
     if [ -d "$DIR/skills" ]; then
       bad=$(grep -rnE 'environment/[a-z0-9-]+' "$DIR/skills" 2>/dev/null \
-            | grep -vE 'environment/(extensions/|extension-studio)' | grep -vE 'environment/\{' || true)
+            | grep -vE 'environment/(extensions/|(extension-studio|agent-studio)([^A-Za-z0-9_-]|$))' | grep -vE 'environment/\{' || true)
       [ -n "$bad" ] && { echo "  ! skill callback URL(s) not under 'environment/extensions/' — confirm they target this agent's restSegment:" >&2; printf '%s\n' "$bad" | sed 's/^/      /' >&2; }
     fi
     # The FE service builds its data URL from REST_SEGMENT, which MUST be the full 'extensions/<…>' path. A bare leaf

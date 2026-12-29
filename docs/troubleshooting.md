@@ -425,7 +425,7 @@ hit — with the verbatim error string.
 **Symptom** — `./scripts/build-extension.sh` fails early:
 
 ```
-ERROR: could not read the host SDK version from http://localhost:60031/v1/aiservicedesk/extensions/sdk-version
+ERROR: could not read the host SDK version from http://localhost:60031/v1/aiservicedesk/agent-studio/sdk-version
        Response (first 300 chars):
        Check DUPLO_HOST is the DuploCloud AI studio base URL (serving /v1/aiservicedesk), is reachable
        from CI, uses https, and has no trailing path.
@@ -454,7 +454,7 @@ up and reachable at the resolved base URL before a build can start. With `DUPLO_
 
 ```bash
 curl -fsS -H "Authorization: Bearer $(grep ^DUPLO_ADMIN_TOKEN= .env | cut -d= -f2-)" \
-  http://localhost:60031/v1/aiservicedesk/extensions/sdk-version
+  http://localhost:60031/v1/aiservicedesk/extensions/sdk-version   # the original name: every platform serves it
 ```
 
 A version string like `{"version":"1.0.6"}` means the build will get past this step. The SDK feed is
@@ -489,7 +489,7 @@ IMG=$(grep ^BUILDER_IMAGE= .env | cut -d= -f2-)
 PORT=$(grep ^STUDIO_PORT= .env | cut -d= -f2-); PORT=${PORT:-60021}
 $RT run --rm --add-host host.docker.internal:host-gateway "$IMG" \
   curl -sS -o /dev/null -w '%{http_code}\n' \
-  "http://host.docker.internal:$PORT/v1/aiservicedesk/extensions/sdk-version"
+  "http://host.docker.internal:$PORT/v1/aiservicedesk/extensions/sdk-version"   # the original name: every platform serves it
 ```
 
 **`401` means the route is fine.** The SDK feed is authenticated, so an unauthenticated request from inside
@@ -536,6 +536,23 @@ build and hot-load loop. The installer service loads each build in `extensions/<
 On a remote target or a stack without the installer, load it with `./scripts/deploy-extension.sh extensions/<name>/dist/agent.zip`.
 
 See [Build your first agent](getting-started/build-your-first-extension.md).
+
+### The deploy fails with `signature_required`, or the portal refuses the signature
+
+`load-bundle` answers HTTP 400 `Extension signature refused: signature_required` when the portal's license
+requires every agent to be signed and the deploy sent no signature. `deploy-extension.sh` sends the
+`agent.zip.sig` beside the zip, so sign the bundle and deploy again:
+
+```bash
+python3 scripts/extension-sign.py sign extensions/<name>/dist/agent.zip
+./scripts/deploy-extension.sh extensions/<name>/dist/agent.zip
+```
+
+In CI, set the secret `CONSOLE_SIGNING_KEY` and the variable `CONSOLE_SIGNING_CERT` and the `Agent CI` workflow
+signs each bundle before it deploys (pull request runs never sign). An empty `.sig` is reported with a warning
+and the bundle deploys unsigned. A refusal that names another reason, with a `.sig` sent, means the `.sig`
+does not belong to this zip, or its key or namespace is not the portal's to accept. Rebuild, sign again, and
+deploy the new pair together. The deploy never retries unsigned.
 
 ### A build in extensions/ never loads
 
