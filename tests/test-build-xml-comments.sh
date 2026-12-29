@@ -65,7 +65,11 @@ twae_build() {
     'internal sealed class DocProbe { private int _unused; '"${EXTRA_CODE:-}" \
     '/// <summary><paramref name="nope"/> <see cref="Not A Name("/></summary>' \
     '/// <typeparam name="T">t</typeparam><typeparam name="X">x</typeparam>' \
-    'public void G<T, U>() {' '/// misplaced' '} }' > "$EXT2/backend/DocProbe.cs"
+    'public void G<T, U>() {' '/// misplaced' '}' \
+    '/// <typeparam name="T">t</typeparam><typeparam name="T">t</typeparam>' \
+    '/// <param name="a">a</param><param name="a">a</param>' \
+    'public void H<T>(int a) { } }' \
+    '/// <summary><see cref="T"/></summary>' 'internal sealed class DocProbe<T> { }' > "$EXT2/backend/DocProbe.cs"
   env -u ARMDOT_LICENSE_FILE_PATH DUPLO_TARGET=remote DUPLO_HOST=http://stub.invalid DUPLO_TOKEN=t \
     DUPLO_SDK_VERSIONS="$SDK_VERSION" "$ROOT/scripts/build-extension.sh" --native "$EXT2" > "$TMP/build2.log" 2>&1
   RC2=$?
