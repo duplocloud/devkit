@@ -110,8 +110,8 @@ public class ApprovalDecision
 
 public static class ApprovalContract
 {
-    private static readonly Regex IdPattern = new("^[A-Za-z0-9_-]{1,64}$", RegexOptions.Compiled);
-    private static readonly Regex ButtonIdPattern = new("^[a-z0-9_-]{1,40}$", RegexOptions.Compiled);
+    private static readonly Regex IdPattern = new("^[A-Za-z0-9_-]{1,64}\\z", RegexOptions.Compiled);
+    private static readonly Regex ButtonIdPattern = new("^[a-z0-9_-]{1,40}\\z", RegexOptions.Compiled);
 
     private const int MaxFields = 10, MaxFieldText = 100, MaxButtons = 5, MaxButtonLabel = 30, MaxLinkTitle = 60;
 
