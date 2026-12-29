@@ -62,6 +62,12 @@ Check("closed with a bad result type -> 'result.type'", Has(ApprovalContract.Val
 var badIdReq = Load(); badIdReq.Id = "a b";
 Check("bad request id -> 'id'", Has(ApprovalContract.Validate(badIdReq), "id must"));
 
+var newlineId = Load(); newlineId.Id = "abc\n";
+Check("request id ending in a newline -> 'id'", Has(ApprovalContract.Validate(newlineId), "id must"));
+
+var newlineBtn = Load(); newlineBtn.Buttons![0].Id = "approve\n";
+Check("button id ending in a newline -> 'buttons[0].id'", Has(ApprovalContract.Validate(newlineBtn), "buttons[0].id"));
+
 var nullField = Load(); nullField.Fields.Add(null!);
 Check("null field -> message, no exception", Has(ApprovalContract.Validate(nullField), "fields[1]"));
 

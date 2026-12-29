@@ -61,15 +61,27 @@ twae_build() {
   rm -rf "$EXT2/dist" "$EXT2/backend/obj" "$EXT2/backend/bin" "$EXT2/frontend/node_modules" "$EXT2/frontend/dist"
   sed -i.bak 's|<Nullable>enable</Nullable>|<Nullable>enable</Nullable><TreatWarningsAsErrors>true</TreatWarningsAsErrors><NoWarn>$(NoWarn);CS0169</NoWarn>|' \
     "$EXT2/backend/Duplo.Extension.HelloWorld.csproj" && rm -f "$EXT2/backend/Duplo.Extension.HelloWorld.csproj.bak"
-  printf '%s\n' 'namespace Duplo.Extension.HelloWorld;' '/// <summary>Malformed <b> comment</summary>' \
-    'internal sealed class DocProbe { private int _unused; '"${EXTRA_CODE:-}" \
-    '/// <summary><paramref name="nope"/> <see cref="Not A Name("/></summary>' \
-    '/// <typeparam name="T">t</typeparam><typeparam name="X">x</typeparam>' \
-    'public void G<T, U>() {' '/// misplaced' '}' \
-    '/// <typeparam name="T">t</typeparam><typeparam name="T">t</typeparam>' \
-    '/// <param name="a">a</param><param name="a">a</param>' \
-    'public void H<T>(int a) { } }' \
-    '/// <summary><see cref="T"/></summary>' 'internal sealed class DocProbe<T> { }' > "$EXT2/backend/DocProbe.cs"
+  printf '<x><y></x>' > "$EXT2/backend/BadDoc.xml"
+  cat > "$EXT2/backend/DocProbe.cs" <<CS
+namespace Duplo.Extension.HelloWorld;
+/// <summary>Malformed <b> comment</summary>
+internal sealed class DocProbe { private int _unused; ${EXTRA_CODE:-}
+/// <summary><paramref name="nope"/> <typeparamref name="Q"/> <see cref="Not A Name("/></summary>
+/// <typeparam name="T">t</typeparam><typeparam name="X">x</typeparam>
+public void G<T, U>() {
+/// misplaced
+}
+/// <typeparam name="T">t</typeparam><typeparam name="T">t</typeparam>
+/// <param name="a">a</param><param name="a">a</param>
+public void H<T>(int a) { }
+/// <summary><see cref="Nope"/> <see cref="H(Nope)"/> <see cref="DocProbe.explicit operator Nope(DocProbe)"/></summary>
+/// <param name="a">a</param><param name="nope">n</param>
+public void I(int a, int b) { }
+/// <include file="Missing.xml" path="//x"/><include path="//x"/><include file="BadDoc.xml" path="//x"/>
+public static explicit operator int(DocProbe d) => 1; }
+/// <summary><see cref="T"/></summary>
+internal sealed class DocProbe<T> { }
+CS
   env -u ARMDOT_LICENSE_FILE_PATH DUPLO_TARGET=remote DUPLO_HOST=http://stub.invalid DUPLO_TOKEN=t \
     DUPLO_SDK_VERSIONS="$SDK_VERSION" "$ROOT/scripts/build-extension.sh" --native "$EXT2" > "$TMP/build2.log" 2>&1
   RC2=$?
