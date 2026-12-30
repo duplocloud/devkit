@@ -11,6 +11,7 @@ reader takes.
 | [configuration.md](configuration.md) | Every `.env` variable — default, effect, and which are managed for you |
 | [cli-reference.md](cli-reference.md) | `run.sh`, `stop.sh`, `logs.sh`, and every script in `scripts/` — flags and behavior |
 | [llm-gateways.md](llm-gateways.md) | Running the agent on Gemini, GPT or another non-Claude model: why you need a gateway, an example, and the caveats |
+| [slack-bot.md](slack-bot.md) | Reaching Slack users from an extension: MCP tools, skills, and approvals the bot shows as cards |
 | [agent-add-ons.md](agent-add-ons.md) | Paid add-ons inside an agent (`IAgentAddOns`, `REMOTE_AgentAddOns`, purchase links), agent dependencies, and the sample agents for both |
 | [releasing-extensions.md](releasing-extensions.md) | What `release.yml` releases, signs and registers through the release-extension action, releasing to your own portal, and the extra steps inside DuploCloud's own organizations |
 | [upgrading.md](upgrading.md) | Taking framework updates, and how image-tag pinning works |
