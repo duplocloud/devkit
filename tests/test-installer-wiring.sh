@@ -300,7 +300,8 @@ if mode == "set":
         env.get("LICENSE_SERVER_URL"))
     for k, v in (("URL_ROUTE_URL", "https://results.prod-apps.duplocloud.net/urls"),
                  ("CHANNELS_BASE_URL", "https://channels.prod-apps.duplocloud.net"),
-                 ("CHANNELS_BUCKET", "duplo-helpdesk-channels")):
+                 ("CHANNELS_BUCKET", "duplo-helpdesk-channels"),
+                 ("CHANNELS_BUCKETS", "duplo-helpdesk-channels,duplo-helpdesk-channels-903804972090-us-west-2-an")):
         out("unset %s stays on the prod catalog" % k, env.get(k) == v, env.get(k))
     leaked = [k for k in ("ANTHROPIC_API_KEY", "AWS_SECRET_ACCESS_KEY", "Authentication__LocalAdminPassword",
                           "Encryption__MasterKey") if k in env]
@@ -348,6 +349,7 @@ if mode == "set":
     out("installer receives no agent API token", "Agent__ApiAuthToken" not in env and "CCA_API_AUTH_TOKEN" not in env, env.keys())
 elif mode == "empty":
     out("an empty LICENSE_SERVER_URL passes through", unset("LICENSE_SERVER_URL"), env.get("LICENSE_SERVER_URL"))
+    out("an empty CHANNELS_BUCKETS leaves CHANNELS_BUCKET alone accepted", env.get("CHANNELS_BUCKETS") == "", env.get("CHANNELS_BUCKETS"))
     for k, v in (("URL_ROUTE_URL", "https://results.prod-apps.duplocloud.net/urls"),
                  ("CHANNELS_BASE_URL", "https://channels.prod-apps.duplocloud.net"),
                  ("CHANNELS_BUCKET", "duplo-helpdesk-channels")):
@@ -358,7 +360,8 @@ else:
     for k, v in (("LICENSE_SERVER_URL", "https://console.duplocloud.com"),
                  ("URL_ROUTE_URL", "https://results.prod-apps.duplocloud.net/urls"),
                  ("CHANNELS_BASE_URL", "https://channels.prod-apps.duplocloud.net"),
-                 ("CHANNELS_BUCKET", "duplo-helpdesk-channels")):
+                 ("CHANNELS_BUCKET", "duplo-helpdesk-channels"),
+                 ("CHANNELS_BUCKETS", "duplo-helpdesk-channels,duplo-helpdesk-channels-903804972090-us-west-2-an")):
         out("%s defaults to the prod catalog" % k, env.get(k) == v, env.get(k))
     for k in ("EXTENSIONS_EXCLUDE", "EXTENSIONS_ENROLLMENT_ID"):
         out("%s stays unset by default" % k, unset(k), env.get(k))
@@ -395,10 +398,10 @@ else:
     t "compose config renders with the optional keys unset"; bad "$(head -3 "$TMP/err" | tr '\n' ' ')"
   fi
 
-  if J="$(render INSTALLER_TAG=fixture-tag STUDIO_TAG=studio-fixture LICENSE_SERVER_URL=)"; then
+  if J="$(render INSTALLER_TAG=fixture-tag STUDIO_TAG=studio-fixture LICENSE_SERVER_URL= CHANNELS_BUCKETS=)"; then
     tally < <(printf '%s' "$J" | check empty)
   else
-    t "compose config renders with an empty LICENSE_SERVER_URL"; bad "$(head -3 "$TMP/err" | tr '\n' ' ')"
+    t "compose config renders with LICENSE_SERVER_URL and CHANNELS_BUCKETS empty"; bad "$(head -3 "$TMP/err" | tr '\n' ' ')"
   fi
 fi
 

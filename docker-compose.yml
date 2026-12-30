@@ -145,6 +145,8 @@ services:
       - URL_ROUTE_URL=${URL_ROUTE_URL-https://results.prod-apps.duplocloud.net/urls}
       - CHANNELS_BASE_URL=${CHANNELS_BASE_URL-https://channels.prod-apps.duplocloud.net}
       - CHANNELS_BUCKET=${CHANNELS_BUCKET-duplo-helpdesk-channels}
+      # More buckets a catalog build may be listed on, comma-separated. Empty accepts CHANNELS_BUCKET only.
+      - CHANNELS_BUCKETS=${CHANNELS_BUCKETS-duplo-helpdesk-channels,duplo-helpdesk-channels-903804972090-us-west-2-an}
     # Lets a console running on this machine be reached as host.docker.internal (see docs/configuration.md,
     # "Pointing at a console other than production"). A no-op on Docker Desktop, which already resolves it.
     extra_hosts:

@@ -98,7 +98,11 @@ LICENSE_SERVER_URL=https://console.duplocloud.com
 URL_ROUTE_URL=https://results.prod-apps.duplocloud.net/urls
 CHANNELS_BASE_URL=https://channels.prod-apps.duplocloud.net
 CHANNELS_BUCKET=duplo-helpdesk-channels
+CHANNELS_BUCKETS=duplo-helpdesk-channels,duplo-helpdesk-channels-903804972090-us-west-2-an
 ```
+
+`CHANNELS_BUCKETS` names more buckets a catalog build may be listed on, separated by commas. Set it empty to accept
+builds listed on `CHANNELS_BUCKET` only.
 
 Set `LICENSE_SERVER_URL` empty to leave the catalog off and run on your own builds alone. Re-run `./run.sh` after
 changing them. `EXTENSIONS_ENABLED=false` in `.env` stops the installer installing anything,
