@@ -349,7 +349,7 @@ if mode == "set":
     out("installer receives no agent API token", "Agent__ApiAuthToken" not in env and "CCA_API_AUTH_TOKEN" not in env, env.keys())
 elif mode == "empty":
     out("an empty LICENSE_SERVER_URL passes through", unset("LICENSE_SERVER_URL"), env.get("LICENSE_SERVER_URL"))
-    out("an empty CHANNELS_BUCKETS leaves CHANNELS_BUCKET alone accepted", env.get("CHANNELS_BUCKETS") == "", env.get("CHANNELS_BUCKETS"))
+    out("an empty CHANNELS_BUCKETS passes through", env.get("CHANNELS_BUCKETS") == "", env.get("CHANNELS_BUCKETS"))
     for k, v in (("URL_ROUTE_URL", "https://results.prod-apps.duplocloud.net/urls"),
                  ("CHANNELS_BASE_URL", "https://channels.prod-apps.duplocloud.net"),
                  ("CHANNELS_BUCKET", "duplo-helpdesk-channels")):
