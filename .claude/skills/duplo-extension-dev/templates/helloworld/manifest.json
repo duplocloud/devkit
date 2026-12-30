@@ -26,7 +26,8 @@
   ],
 
   "skills": [
-    { "folder": "com.duplocloud.helloworld/0.1.0/skills/provision-helloworld", "isBuiltIn": true }
+    { "folder": "com.duplocloud.helloworld/0.1.0/skills/provision-helloworld", "isBuiltIn": true },
+    { "folder": "com.duplocloud.helloworld/0.1.0/skills/helloworld", "isBuiltIn": true }
   ],
   "skillMappings": [
     { "originType": "HelloWorld", "subType": "hello-world", "skillNames": ["provision-helloworld"], "timeout": { "provision": 300, "deprovision": 120 } }
