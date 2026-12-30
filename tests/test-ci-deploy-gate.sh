@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Checks when extension-ci.yml deploys: runs the script of its "Check the secrets the deploy needs" step, taken from
-# the workflow itself, against each mix of event, host secrets and SDK list, and checks that the signing and deploy
-# steps read its output. Usage: ./tests/test-ci-deploy-gate.sh
+# the workflow itself, against each mix of event, host secrets and SDK list, and checks when that step runs and
+# that the signing and deploy steps read its output. Usage: ./tests/test-ci-deploy-gate.sh
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 PASS=0; FAIL=0
@@ -43,6 +43,10 @@ t "manual deploy with no host fails";                   gate workflow_dispatch '
 step() { awk -v n="      - name: $1" '$0 == n {s=1; print; next} s && /^      - / {exit} s' "$WF"; }
 t "the check step carries the id the later steps read"
 if step "Check the secrets the deploy needs" | grep -qx '        id: deploy'; then ok; else bad "no id: deploy"; fi
+t "the check step runs only on a push or a manual deploy"
+COND="$(step "Check the secrets the deploy needs" | awk '/^        if:/ {s=1} /^        run:/ {exit} s' | tr -s ' \n' ' ')"
+WANT=" if: > steps.guard.outputs.build == 'true' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.deploy)) "
+if [ "$COND" = "$WANT" ]; then ok; else bad "$COND"; fi
 for n in "List built bundles" "Deploy all agents (hot-load to DuploCloud)"; do
   t "\"$n\" runs only when the check step says so"
   if step "$n" | grep -q "steps.deploy.outputs.run == 'true'"; then ok; else bad "$(step "$n" | grep -A2 'if:')"; fi
