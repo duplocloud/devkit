@@ -222,8 +222,8 @@ dev-kit URL used by upgrades. Both are sourced, not run.
 Both need repo secrets `DUPLO_HOST` and `DUPLO_TOKEN`. By default the build fetches the host SDK feed from
 `DUPLO_HOST`, so it must be reachable from CI — a real platform, not `localhost`. With the repository variable
 `DUPLO_SDK_VERSIONS` set, `extension-ci.yml` builds one bundle per listed SDK version from the package feed
-and needs the host only to deploy. With no `DUPLO_HOST`, a push to `main` builds the bundles and skips the
-deploy, and a manual run with `deploy=true` fails. `release.yml` still needs the host, plus `CONSOLE_API_KEY`, the `CONSOLE_TEAM`
+and needs the host only to deploy. With that variable set and no `DUPLO_HOST`, a push to
+`main` builds the bundles and skips the deploy, and a manual run with `deploy=true` fails. `release.yml` still needs the host, plus `CONSOLE_API_KEY`, the `CONSOLE_TEAM`
 variable outside DuploCloud's organizations, and the signing, license and role values inside them.
 [Releasing agents](releasing-extensions.md) has the full list.
 

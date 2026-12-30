@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Checks when extension-ci.yml deploys: runs the script of its "Check the secrets the deploy needs" step, taken from
-# the workflow itself, against each mix of event, host secrets and SDK list. Usage: ./tests/test-ci-deploy-gate.sh
+# the workflow itself, against each mix of event, host secrets and SDK list, and checks that the signing and deploy
+# steps read its output. Usage: ./tests/test-ci-deploy-gate.sh
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 PASS=0; FAIL=0
@@ -37,6 +38,15 @@ t "push with neither SDK versions nor a host fails";    gate push '' '' ''; fail
 t "a blank SDK list counts as empty";                   gate push '' '' $' \r\n'; fails "DUPLO_HOST DUPLO_TOKEN"
 t "push with a host and no token fails";                gate push https://h '' 1.2.2; fails DUPLO_TOKEN
 t "manual deploy with no host fails";                   gate workflow_dispatch '' '' 1.2.2; fails "DUPLO_HOST DUPLO_TOKEN"
+
+# step <name>: that step's lines in the workflow.
+step() { awk -v n="      - name: $1" '$0 == n {s=1; print; next} s && /^      - / {exit} s' "$WF"; }
+t "the check step carries the id the later steps read"
+if step "Check the secrets the deploy needs" | grep -qx '        id: deploy'; then ok; else bad "no id: deploy"; fi
+for n in "List built bundles" "Deploy all agents (hot-load to DuploCloud)"; do
+  t "\"$n\" runs only when the check step says so"
+  if step "$n" | grep -q "steps.deploy.outputs.run == 'true'"; then ok; else bad "$(step "$n" | grep -A2 'if:')"; fi
+done
 
 echo; echo "passed $PASS, failed $FAIL"
 [ "$FAIL" -eq 0 ]
