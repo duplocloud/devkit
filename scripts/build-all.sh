@@ -36,6 +36,9 @@ if [ "${#dirs[@]}" -eq 0 ]; then
   exit 0
 fi
 
+# A feed build (DUPLO_SDK_VERSIONS set) never reads the host, so an unset DUPLO_HOST or DUPLO_TOKEN is not a refusal
+# there. The per-extension builds below decide the same way for themselves.
+[ -z "$(printf '%s' "${DUPLO_SDK_VERSIONS:-}" | tr -d ', \n')" ] || _HOST_OPTIONAL=1
 # shellcheck source=scripts/_target.sh
 source "$(dirname "$0")/_target.sh"
 # shellcheck source=scripts/_builder.sh

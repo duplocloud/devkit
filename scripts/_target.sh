@@ -24,11 +24,15 @@ require_local_target() { # $1 = calling script name
 # A local-only caller sets _LOCAL_ONLY=<script name> before sourcing this file, so a remote target is refused
 # before the host/token checks below: their advice (set DUPLO_HOST) would only lead to this same refusal.
 [ -z "${_LOCAL_ONLY:-}" ] || require_local_target "$_LOCAL_ONLY"
+# A caller that reads no host sets _HOST_OPTIONAL=1 before sourcing this file, so a remote target with no DUPLO_HOST
+# or DUPLO_TOKEN leaves them empty instead of refusing. The build does this when DUPLO_SDK_VERSIONS names the SDKs.
 if [ "$_TARGET" = remote ]; then
   BASE_URL="${DUPLO_BASE:-${DUPLO_HOST:-$(_envv DUPLO_HOST)}}"
   TOKEN="${DUPLO_TOKEN:-$(_envv DUPLO_TOKEN)}"
-  [ -n "$BASE_URL" ] || { echo "DUPLO_TARGET=remote but DUPLO_HOST is unset in .env." >&2; exit 1; }
-  [ -n "$TOKEN" ]    || { echo "DUPLO_TARGET=remote but DUPLO_TOKEN is unset in .env." >&2; exit 1; }
+  if [ -z "${_HOST_OPTIONAL:-}" ]; then
+    [ -n "$BASE_URL" ] || { echo "DUPLO_TARGET=remote but DUPLO_HOST is unset in .env." >&2; exit 1; }
+    [ -n "$TOKEN" ]    || { echo "DUPLO_TARGET=remote but DUPLO_TOKEN is unset in .env." >&2; exit 1; }
+  fi
 else
   _PORT="$(_envv STUDIO_PORT)"
   BASE_URL="${DUPLO_BASE:-http://localhost:${_PORT:-60021}}"

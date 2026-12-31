@@ -87,6 +87,33 @@ run_build DUPLO_SDK_VERSIONS=1.0.6,1.0.7
   && [ "$(sdkver sdk-1.0.6)" = 1.0.6 ] && [ "$(sdkver sdk-1.0.7)" = 1.0.7 ] \
   && ok || bad "rc=$RC $(tail -5 "$TMP/build.log")"
 
+t "feed mode: builds with no DUPLO_HOST or DUPLO_TOKEN set"
+run_build; : > "$TMP/calls/curl"
+env -u ARMDOT_LICENSE_FILE_PATH -u DUPLO_HOST -u DUPLO_TOKEN DUPLO_TARGET=remote DUPLO_SDK_VERSIONS=1.0.6 \
+  "$ROOT/scripts/build-extension.sh" --native "$EXT" > "$TMP/build.log" 2>&1; RC=$?
+[ "$RC" = 0 ] && [ -f "$EXT/dist/sdk-1.0.6/agent.zip" ] && [ ! -s "$TMP/calls/curl" ] && ok || bad "rc=$RC $(tail -3 "$TMP/build.log")"
+
+t "host mode with no DUPLO_HOST still fails before the build, naming it"
+run_build; : > "$TMP/calls/dotnet"; : > "$TMP/calls/npm"
+env -u ARMDOT_LICENSE_FILE_PATH -u DUPLO_HOST -u DUPLO_TOKEN -u DUPLO_SDK_VERSIONS DUPLO_TARGET=remote \
+  "$ROOT/scripts/build-extension.sh" --native "$EXT" > "$TMP/build.log" 2>&1; RC=$?
+[ "$RC" != 0 ] && grep -q 'DUPLO_HOST is unset' "$TMP/build.log" && [ ! -s "$TMP/calls/dotnet" ] && [ ! -s "$TMP/calls/npm" ] && ok || bad "rc=$RC $(tail -3 "$TMP/build.log")"
+
+t "build-all.sh: a feed build with no DUPLO_HOST or DUPLO_TOKEN set builds every extension"
+# A repo of its own, since build-all.sh walks extensions/<name>/ from its checkout root. The sample's frontend keeps
+# the template identifiers the naming gate refuses outside samples/, so its source goes; the npm stub builds without it.
+REPO="$TMP/repo"; rm -rf "$REPO"; mkdir -p "$REPO/extensions"
+ln -s "$ROOT/scripts" "$REPO/scripts"
+cp -R samples/helloworld "$REPO/extensions/hello"
+rm -rf "$REPO/extensions/hello/frontend/src" "$REPO/extensions/hello/dist"
+: > "$TMP/calls/curl"
+( cd "$REPO" && env -u ARMDOT_LICENSE_FILE_PATH -u DUPLO_HOST -u DUPLO_TOKEN DUPLO_TARGET=remote DUPLO_SDK_VERSIONS=1.0.6 \
+    ./scripts/build-all.sh --native ) > "$TMP/build.log" 2>&1
+RC=$?
+[ "$RC" = 0 ] && [ -f "$REPO/extensions/hello/dist/sdk-1.0.6/agent.zip" ] && [ ! -s "$TMP/calls/curl" ] \
+  && ok || bad "rc=$RC curl=$(cat "$TMP/calls/curl" 2>/dev/null | tr '\n' ' ') $(tail -5 "$TMP/build.log")"
+
+run_build DUPLO_SDK_VERSIONS=1.0.6,1.0.7
 t "feed mode: makes no host sdk-version or sdk-bundle call"
 [ ! -s "$TMP/calls/curl" ] && ok || bad "curl was called: $(cat "$TMP/calls/curl")"
 
