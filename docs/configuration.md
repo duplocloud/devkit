@@ -62,6 +62,11 @@ An explicitly requested runtime that turns out to be unusable is a **hard error*
 silently building with something other than what you asked for is never right. Auto-detection finding
 nothing may still fall back to a native toolchain build.
 
+That applies only when the build is going to use a container. `RUNTIME` is ignored, and a missing one is
+not an error, when the build runs natively: with `--native` or `DUPLO_BUILD_NATIVE`, or when the build is
+already running inside a container (the builder image, where `.env` is bind-mounted, so the host's
+`RUNTIME=podman` is read again in an image that has no podman).
+
 `RUNTIME` does not select a *low-level* OCI runtime. `runc`, `crun`, `youki` and `runsc` are not valid
 values — they run an already-unpacked bundle by path and have no images, registries or compose. Choose
 one through your CLI instead (`podman --runtime crun`).
@@ -156,8 +161,8 @@ Pin the published images the stack runs.
 | `AGENT_TAG` | `main-d27e511` | The `claude-code-agent` image that executes provisioning tickets. A `main` build — it carries no agent-specific changes. |
 | `UI_TAG` | `2a949c536be71efd4501dd60ca6fdda4f7b4676a` | The Angular portal image. A `duplo-ui` git SHA, pinned to a build that renders the license state. |
 | `XTERM_TAG` | `main-d323e0b` | The in-browser terminal image. |
-| `INSTALLER_TAG` | `main-0f401169` | The agent installer image. Its own keys are under [Installing an agent](../README.md#installing-an-agent). |
-| `STUDIO_PLATFORM` | `linux/amd64` | Docker platform for the studio image. On Apple Silicon the studio image is amd64-only and runs emulated. Leave as-is unless you have an arm64 image. |
+| `INSTALLER_TAG` | `main-eb9eb02b` | The agent installer image. Its own keys are under [Installing an agent](../README.md#installing-an-agent). |
+| `STUDIO_PLATFORM` | *(unset)* | Platform override for the studio image. Leave unset: releases publish amd64 and arm64, so the native image resolves from the manifest. Set it only to force one arch against a single-arch registry. On Apple Silicon that then needs Rosetta. |
 
 `STUDIO_TAG` and `UI_TAG` are required — `run.sh` exits if either is empty:
 
@@ -232,6 +237,10 @@ With `DUPLO_TARGET=remote`, a missing value fails fast:
 DUPLO_TARGET=remote but DUPLO_HOST is unset in .env.
 DUPLO_TARGET=remote but DUPLO_TOKEN is unset in .env.
 ```
+
+`run.sh`, `switch-llm.sh` and the `register-*` scripts (agent, persona, LLM models, knowledge base) configure the
+local stack only. `run.sh` and `switch-llm.sh` pin `DUPLO_TARGET=local` for their own run, and each `register-*` script exits with an error if the target
+resolves to `remote`: a remote platform manages its own agents, LLM models and model mappings.
 
 Real environment variables win over the file, so CI can supply `DUPLO_HOST` and `DUPLO_TOKEN` as secrets
 with no `.env` present at all. `DUPLO_ENV_FILE=<path>` points the scripts at a different env file, and

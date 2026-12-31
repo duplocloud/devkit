@@ -13,6 +13,7 @@
 #   --no-sample             don't seed the first agent with a starter (leave a placeholder instead)
 #   --name <slug>           name of the first agent dir under extensions/ (default: helloworld). A repo can
 #                           hold many agents — each lives in its own extensions/<name>/.
+#                           Lowercase words joined by hyphens; the seeded sample is renamed to it.
 set -euo pipefail
 cd "$(dirname "$0")/.."   # repo root
 . "$(dirname "$0")/_devkit.sh"   # DEVKIT_URL (fixed official source)
@@ -32,7 +33,40 @@ while [ $i -lt ${#args[@]} ]; do
   esac
   i=$((i + 1))
 done
-[ -n "$REMOTE" ] || { echo "usage: ./scripts/init-project.sh <your-git-remote-url> [--keep-history] [--no-sample]" >&2; exit 1; }
+[ -n "$REMOTE" ] || { echo "usage: ./scripts/init-project.sh <your-git-remote-url> [--keep-history] [--no-sample] [--name <slug>]" >&2; exit 1; }
+printf '%s' "$EXT_NAME" | grep -Eq '^[a-z][a-z0-9]*(-[a-z0-9]+)*$' \
+  || { echo "--name must be lowercase letters and digits in hyphen-separated words, starting with a letter (e.g. my-agent): $EXT_NAME" >&2; exit 1; }
+
+# Rename the seeded sample to the agent's name. build-extension.sh refuses the sample's Hello/hw- identifiers
+# outside samples/, and the frontend's origin type and REST segment must keep matching the backend's and the
+# manifest's, so the whole copy is renamed, file names included. Tokens go through placeholders first, so the
+# default name helloworld is not fed back into the hello rule.
+rename_seed() {
+  local dir="$1" slug="$2" compact pascal title expr f new
+  compact=$(printf '%s' "$slug" | tr -d -)
+  pascal=$(printf '%s' "$slug" | awk -F- '{ for (i = 1; i <= NF; i++) printf "%s%s", toupper(substr($i, 1, 1)), substr($i, 2) }')
+  title=$(printf '%s' "$slug" | awk -F- '{ for (i = 1; i <= NF; i++) printf "%s%s%s", (i > 1 ? " " : ""), toupper(substr($i, 1, 1)), substr($i, 2) }')
+  expr="s/duploExtensionHelloworld/duploExtension@P@/g
+s/HelloWorld/@P@/g
+s/Hello World/@T@/g
+s/hello-world/@S@/g
+s/helloworld/@C@/g
+s/Hello/@P@/g
+s/hello/@C@/g
+s/hw-/@S@-/g
+s/@P@/$pascal/g
+s/@T@/$title/g
+s/@S@/$slug/g
+s/@C@/$compact/g"
+  while IFS= read -r f; do
+    grep -Iq . "$f" 2>/dev/null || continue
+    LC_ALL=C sed -e "$expr" "$f" > "$f.rename" && cat "$f.rename" > "$f" && rm -f "$f.rename"
+  done < <(find "$dir" -type f)
+  while IFS= read -r f; do
+    new="$(dirname "$f")/$(basename "$f" | LC_ALL=C sed -e "$expr")"
+    [ "$new" = "$f" ] || mv "$f" "$new"
+  done < <(find "$dir" -depth -mindepth 1)
+}
 
 # Provenance: the FIXED official devkit url + the exact version (used for the echo below; change_git_owner.sh
 # writes .devkit-version). The url is the hardcoded DEVKIT_URL, never origin-derived.
@@ -53,7 +87,16 @@ if [ ! -d extensions ] || [ -z "$(ls -A extensions 2>/dev/null)" ]; then
     cp -r samples/helloworld "$DEST"
     rm -rf "$DEST"/dist "$DEST"/frontend/node_modules "$DEST"/backend/bin "$DEST"/backend/obj \
            "$DEST"/backend/sdk-packages "$DEST"/frontend/.angular 2>/dev/null || true
-    echo "    seeded $DEST from samples/helloworld (run /duplo-agent to reshape it, or edit by hand)"
+    rename_seed "$DEST" "$EXT_NAME"
+    # The naming gate Extension CI runs. A name that rebuilds the sample's refused identifiers (othello, my-hw)
+    # fails here, before the commit, rather than on the first push to main.
+    if ! out=$(./scripts/build-extension.sh --validate-only "$DEST" 2>&1); then
+      rm -rf "$DEST"; rmdir extensions 2>/dev/null || true
+      printf '%s\n' "$out" >&2
+      echo "The naming gate refused the renamed seed for --name $EXT_NAME (output above, a missing jq included). Fix that or pick another name." >&2
+      exit 1
+    fi
+    echo "    seeded $DEST from samples/helloworld, renamed to $EXT_NAME (run /duplo-agent to reshape it, or edit by hand)"
   else
     mkdir -p "$DEST"
     printf '%s\n' "# Your agent" "" "Run \`/duplo-agent\` in Claude Code to scaffold here, or copy a sample from \`samples/\`." > "$DEST/README.md"

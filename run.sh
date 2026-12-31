@@ -196,12 +196,20 @@ fi
 # deadlock and 'exit status 137'. A no-op on docker and on a machine-less podman.
 runtime_machine_check || exit 1
 
-# Rosetta preflight. Same shape and the same reason as the sized-VM check above: on Apple Silicon a
-# podman machine without Rosetta hands amd64 binaries to QEMU, which cannot run the studio's .NET
+# Stale-amd64-pin preflight. Same shape and the same reason as the sized-VM check above: on Apple Silicon
+# a podman machine without Rosetta hands amd64 binaries to QEMU, which cannot run the studio's .NET
 # runtime — and every layer of that failure lies. The container reports "Up", /healthz simply never
-# answers, and the wait loop further down burns 4.5 minutes before exiting on "Login failed", which
-# points at credentials. Catching it here turns all of that into one accurate message. A no-op on
-# docker, on an amd64 host, and on an arm64 studio image.
+# answers, and the wait loop further down burns 4.5 minutes before timing out. Catching it here turns all
+# of that into one accurate message.
+#
+# Studio images publish arm64 now, so this fires only on an EXPLICIT amd64 STUDIO_PLATFORM — a stale .env
+# the migration just below declined to touch, or a single-arch registry. A no-op on docker, on an amd64
+# host, and whenever the platform is unset or already native.
+#
+# The migration retires the old amd64 pin first, so the users it targets are never stopped by this check.
+# It also has to run before the adoption pass further down, which rewrites .env.defaults and would
+# otherwise destroy the evidence it depends on.
+runtime_migrate_studio_platform "$ENV" .env.defaults
 runtime_rosetta_check || exit 1
 
 # ── .env helpers (line-based; safe for tokens/keys with special chars) ────────
@@ -1105,6 +1113,7 @@ if [ -z "$MODEL" ]; then
     esac
     printf 'Select LLM provider:\n  1) anthropic (API key)\n  2) bedrock (AWS keys)\n  3) LLM gateway (OpenRouter, Bifrost, LiteLLM, … — any Anthropic-compatible endpoint)\n  4) bedrock via this EC2 instance role — %s @ %s, no keys%s\n  5) Claude Code subscription (your own, via `claude setup-token`)\n' \
       "$AWS_ROLE" "$BEDROCK_REGION" "$IMDS_CAVEAT" >&2
+    gateway_menu_note
     prompt MODEL 'Enter 1, 2, 3, 4 or 5'
   else
     if [ "$BEDROCK_AVAILABLE" = 1 ]; then
@@ -1116,6 +1125,7 @@ if [ -z "$MODEL" ]; then
       echo "    ✗ no usable instance-role Bedrock access${BEDROCK_REASON:+ ($BEDROCK_REASON)}." >&2
     fi
     printf 'Select LLM provider:\n  1) anthropic (API key)\n  2) bedrock (AWS keys)\n  3) LLM gateway (OpenRouter, Bifrost, LiteLLM, … — any Anthropic-compatible endpoint)\n  5) Claude Code subscription (your own, via `claude setup-token`)\n' >&2
+    gateway_menu_note
     prompt MODEL 'Enter 1, 2, 3 or 5'
   fi
 fi
@@ -1272,11 +1282,35 @@ echo "==> Starting…"; "$RUNTIME" compose up -d
 STUDIO_PORT="$(getenv STUDIO_PORT)"; [ -z "$STUDIO_PORT" ] && STUDIO_PORT=60021
 UI_PORT="$(getenv UI_PORT)"; [ -z "$UI_PORT" ] && UI_PORT=4200
 API="http://localhost:$STUDIO_PORT"
+# Everything below configures the local stack. Pin the target so a remote DUPLO_TARGET/DUPLO_BASE in .env or the
+# shell cannot redirect the register-* scripts (they would rewrite the remote platform's agents and LLM mapping).
+export DUPLO_TARGET=local DUPLO_BASE="$API"
+# Watch the container while waiting (DUPLOAI-6145): a studio that crashes on start must be reported with its exit
+# code and log, not left to a dot loop and a login failure that blames the password. The baseline is the restart
+# count now, since restart: unless-stopped turns a crash into a restart and an old container may carry some.
+STUDIO_RESTARTS0="$(runtime_service_state duplo-ai-studio | awk '{print $3}')"
 echo -n "==> Waiting for studio at $API "
+STUDIO_UP=0; STUDIO_WAIT_START=$SECONDS
 for _ in $(seq 1 90); do
-  curl -fsS --max-time 4 "$API/healthz" >/dev/null 2>&1 && { echo " ready."; break; }
+  curl -fsS --max-time 4 "$API/healthz" >/dev/null 2>&1 && { STUDIO_UP=1; echo " ready."; break; }
+  STUDIO_STATE="$(runtime_service_state duplo-ai-studio)"
+  if runtime_service_died "${STUDIO_RESTARTS0:-0}" "$STUDIO_STATE"; then
+    echo " failed."
+    echo "The studio container stopped while starting." >&2
+    runtime_service_report duplo-ai-studio "$STUDIO_STATE"
+    echo "  Fix the cause above, then re-run ./run.sh. This is not a password problem, so don't --reset." >&2
+    exit 1
+  fi
   echo -n "."; sleep 3
 done
+if [ "$STUDIO_UP" != 1 ]; then
+  # A crash can leave the container "Up" (see runtime_rosetta_check), so a timeout gets the same report.
+  echo " timed out."
+  echo "The studio did not answer $API/healthz within $(( SECONDS - STUDIO_WAIT_START )) seconds." >&2
+  runtime_service_report duplo-ai-studio "$(runtime_service_state duplo-ai-studio)"
+  echo "  Fix the cause above, then re-run ./run.sh. This is not a password problem, so don't --reset." >&2
+  exit 1
+fi
 
 # ── permanent admin token (idempotent) ────────────────────────────────────────
 token_ok() { curl -fsS -o /dev/null --max-time 6 "$API/v1/aiservicedesk/admin/extensions" -H "Authorization: Bearer $1" 2>/dev/null; }
@@ -1409,7 +1443,7 @@ echo "    UI access granted to $EMAIL (permission set $PS) — re-login if the w
 # ── register + attach the agent to the agent-dev workspace (idempotent) ──────
 # Provisioning tickets are assigned from the workspace's agent list, so the workspace needs an agent.
 echo "==> Registering + attaching the AI agent to $WS_NAME workspace…"
-./scripts/register-agent.sh "$WS" || echo "    (agent registration failed — run ./scripts/register-agent.sh $WS manually)"
+./scripts/register-agent.sh "$WS" || echo "    (agent registration failed — run DUPLO_TARGET=local ./scripts/register-agent.sh $WS manually)"
 
 # ── starter devops skill + persona, attached to the workspace (idempotent) ───────
 # A workspace with no persona gives the agent no role, so seed one worked example of the
@@ -1421,7 +1455,7 @@ if ./scripts/register-persona.sh "$WS"; then
   PERSONA_LINE="
   Persona   devops (skill: devops) → attached — edit both under AI Admin → Skills / Personas"
 else
-  echo "    (persona registration failed — run ./scripts/register-persona.sh $WS manually)"
+  echo "    (persona registration failed — run DUPLO_TARGET=local ./scripts/register-persona.sh $WS manually)"
 fi
 
 # ── vendor the Terraform agent's source (idempotent, never fatal) ────────────
@@ -1459,7 +1493,7 @@ if LLM_PROVIDER_LABEL="$LLM_DESC" ./scripts/register-llm.sh; then
   LLM       System default → $(getenv CLAUDE_MODEL) ($LLM_DESC)"
   [ -z "$(getenv CLAUDE_EXTRA_MODELS)" ] || LLM_LINE="$LLM_LINE; also available: $(getenv CLAUDE_EXTRA_MODELS)"
 else
-  echo "    (LLM registration failed — run ./scripts/register-llm.sh manually)"
+  echo "    (LLM registration failed — run DUPLO_TARGET=local ./scripts/register-llm.sh manually)"
 fi
 
 # ── wire the local Qdrant into a usable Knowledge Base (idempotent) ───────────
@@ -1475,8 +1509,8 @@ case "$KB_RC" in
   # 3 = provider and scope created, collection skipped (no embedding model seeded yet). Not a failure,
   # but the collection does not exist, so the banner must not claim it.
   3) KB_LINE="
-  KB        local-qdrant registered; collection skipped — re-run ./scripts/register-qdrant.sh" ;;
-  *) echo "    (knowledge base setup failed — run ./scripts/register-qdrant.sh manually)" ;;
+  KB        local-qdrant registered; collection skipped — re-run DUPLO_TARGET=local ./scripts/register-qdrant.sh" ;;
+  *) echo "    (knowledge base setup failed — run DUPLO_TARGET=local ./scripts/register-qdrant.sh manually)" ;;
 esac
 
 # ── install the dev-kit's default agents (idempotent, never fatal) ─────────
@@ -1562,7 +1596,7 @@ Build & deploy your agent (scripts read the target from .env — no DUPLO_BASE= 
   # or build a bundled sample:   ./scripts/build-extension.sh samples/helloworld
   #   then load it, since the installer reads only extensions/:
   #   ./scripts/deploy-extension.sh samples/helloworld/dist/agent.zip
-  # re-attach the agent to another workspace: ./scripts/register-agent.sh <workspace-id>
-  # attach the devops persona elsewhere:       ./scripts/register-persona.sh <workspace-id>
+  # re-attach the agent to another workspace: DUPLO_TARGET=local ./scripts/register-agent.sh <workspace-id>
+  # attach the devops persona elsewhere:       DUPLO_TARGET=local ./scripts/register-persona.sh <workspace-id>
 EOF
 portal_open_message "$PORTAL_URL" "$EMAIL" "$PORTAL_UP"

@@ -47,9 +47,34 @@ for a in "\$@"; do [ "\$prev" = -o ] && out=\$a; prev=\$a; done
 [ -n "\$out" ] || exit 0
 case "\$*" in *_sdkbaseline.csproj*) ;; *) [ "\${DOTNET_FAIL_EXT:-}" = 1 ] && exit 1 ;; esac
 mkdir -p "\$out" && echo dll > "\$out/Duplo.Ai.Common.dll"
-case "\$*" in *_sdkbaseline.csproj*) ;; *) echo dll > "\$out/Duplo.Extension.HelloWorld.dll" ;; esac
+case "\$*" in *_sdkbaseline.csproj*) ;; *) echo dll > "\$out/Duplo.Extension.HelloWorld.dll"; cp "$TMP/doc.xml" "\$out/Duplo.Extension.HelloWorld.xml" ;; esac
 exit 0
 EOF
+
+# The XML doc file the agent publish leaves: one controller type with an action, and a non-controller type.
+cat > "$TMP/doc.xml" <<'XML_EOF'
+<?xml version="1.0"?>
+<doc>
+    <assembly>
+        <name>Duplo.Extension.HelloWorld</name>
+    </assembly>
+    <members>
+        <member name="T:Duplo.Extension.HelloWorld.HelloWorldsController">
+            <summary>CTRL_TYPE_DOC</summary>
+        </member>
+        <member name="M:Duplo.Extension.HelloWorld.HelloWorldsController.GetGreeting(Duplo.Extension.HelloWorld.Greeting)">
+            <summary>CTRL_ACTION_DOC</summary>
+            <param name="g">CTRL_PARAM_DOC</param>
+        </member>
+        <member name="T:Duplo.Extension.HelloWorld.Greeting">
+            <summary>OTHER_TYPE_DOC</summary>
+        </member>
+        <member name="M:Duplo.Extension.HelloWorld.Greeting.Format">
+            <summary>OTHER_MEMBER_DOC</summary>
+        </member>
+    </members>
+</doc>
+XML_EOF
 
 # npm: ci and install do nothing, run build writes the frontend dist the bundle copies.
 cat > "$TMP/bin/npm" <<'EOF'
@@ -132,6 +157,10 @@ run_build
   && [ "$(jq -r '.obfuscation // "absent"' "$TMP/manifest.json" 2>/dev/null)" = absent ] \
   && [ ! -f "$EXT/backend/Directory.Build.targets" ] && ok || bad "rc=$RC $(tail -5 "$TMP/build.log")"
 
+t "plain build: the shipped XML is the full file, with no obfuscation note in the log"
+x="$EXT/dist/pkg/backend/Duplo.Extension.HelloWorld.xml"
+cmp -s "$x" "$TMP/doc.xml" && ! grep -q 'excluded from renaming' "$TMP/build.log" && ok || bad "differs from the compiler's file"
+
 t "licensed build: the agent publish passes DuploObfuscate, ArmDotLicenseFile and DuploDevkitBuildDir"
 run_build ARMDOT_LICENSE_FILE_PATH="$TMP/lic.key"
 want="-p:DuploObfuscate=true -p:ArmDotLicenseFile=$TMP/lic.key -p:DuploDevkitBuildDir=$ARMDOT_CFG/"
@@ -168,6 +197,19 @@ grep 'publish _sdkbaseline.csproj' "$TMP/calls/dotnet" | grep -qF -- '-p:DuploOb
 t "licensed build: the manifest carries the armdot stamp at the pinned version"
 [ "$(jq -c '.obfuscation' "$TMP/manifest.json" 2>/dev/null)" = "{\"tool\":\"armdot\",\"version\":\"$ARMDOT_VERSION\"}" ] \
   && ok || bad "$(jq -c '.obfuscation' "$TMP/manifest.json" 2>&1)"
+
+t "licensed build: the shipped XML keeps only controller members, params included"
+x="$EXT/dist/pkg/backend/Duplo.Extension.HelloWorld.xml"
+grep -q CTRL_TYPE_DOC "$x" && grep -q CTRL_ACTION_DOC "$x" && grep -q CTRL_PARAM_DOC "$x" \
+  && ! grep -qE 'OTHER_(TYPE|MEMBER)_DOC' "$x" && xmllint --noout "$x" 2>/dev/null && ok || bad "$(cat "$x" 2>&1)"
+
+t "licensed build: the log notes that controller actions must be excluded from renaming"
+grep -q 'controller actions must be excluded from renaming' "$TMP/build.log" && ok || bad "no note"
+
+t "the doc-comment targets file is passed to the publish but not to the restore"
+grep 'publish Duplo.Extension.HelloWorld.csproj' "$TMP/calls/dotnet" | grep -q 'CustomBeforeMicrosoftCommonTargets=.*scripts/doc-comment-warnings.targets' \
+  && ! grep 'restore Duplo.Extension.HelloWorld.csproj' "$TMP/calls/dotnet" | grep -q 'CustomBeforeMicrosoftCommonTargets' \
+  && ! grep -q 'p:NoWarn' "$TMP/calls/dotnet" && ok || bad "$(cat "$TMP/calls/dotnet")"
 
 t "licensed build: the dropped Directory.Build.targets is removed afterwards"
 [ ! -f "$EXT/backend/Directory.Build.targets" ] && ok || bad "left behind"

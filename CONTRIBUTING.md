@@ -52,12 +52,11 @@ There is no unit test suite; verification means exercising the real stack. Match
 | `.claude/` skill or reference docs | Run `/duplo-agent` and confirm the guidance still matches reality |
 | `docker-compose.yml`, `nginx/` | `./stop.sh --wipe && ./run.sh` from a clean slate |
 
-To exercise a framework change against a sample, copy it into `extensions/` and build there:
+To exercise a framework change against a sample, build it in place:
 
 ```bash
-cp -R samples/helloworld extensions/helloworld
-./scripts/build-extension.sh  extensions/helloworld
-./scripts/deploy-extension.sh extensions/helloworld/dist/agent.zip
+./scripts/build-extension.sh  samples/helloworld
+./scripts/deploy-extension.sh samples/helloworld/dist/agent.zip
 ./logs.sh                     # tail everything, or one service
 ```
 

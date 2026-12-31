@@ -24,7 +24,9 @@ Run the DuploCloud Agentic Platform on your laptop in containers, then build you
 
 You need **a container runtime with Compose v2** (docker or podman — set `RUNTIME`
 in `.env` to pin one, otherwise it is auto-detected), **Python 3**, and access to an LLM. `./run.sh` prompts for
-Anthropic, AWS Bedrock, or an Anthropic-compatible LLM gateway (OpenRouter, Bifrost, LiteLLM, …).
+Anthropic, AWS Bedrock, an Anthropic-compatible LLM gateway (OpenRouter, Bifrost, LiteLLM, …), or your own
+Claude Code subscription. For Gemini, GPT or another non-Claude model, use a gateway — see
+[LLM gateways](docs/llm-gateways.md).
 
 ```bash
 git clone https://github.com/duplocloud/devkit my-agent && cd my-agent
@@ -161,6 +163,7 @@ variable `DUPLO_SDK_VERSIONS`; see [CLI reference](docs/cli-reference.md#ci-work
 | [Architecture](docs/architecture.md) | How the services fit together and how hot-loading works |
 | [Configuration](docs/configuration.md) | Every `.env` variable, its default, and its effect |
 | [CLI reference](docs/cli-reference.md) | `run.sh`, `stop.sh`, `logs.sh`, and every script — flags and behavior |
+| [LLM gateways](docs/llm-gateways.md) | Running the agent on Gemini, GPT or another non-Claude model through an LLM gateway |
 | [Releasing agents](docs/releasing-extensions.md) | What a push to `main` releases, signs and registers through the release-extension action, who publishes, and how to release to your own portal |
 | [Upgrading](docs/upgrading.md) | Taking framework updates without losing your work |
 | [Troubleshooting](docs/troubleshooting.md) | Symptoms, causes, and fixes |

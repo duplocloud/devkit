@@ -39,9 +39,18 @@ Improvements to the *framework* are welcome. Your own agents belong in your repo
 ### Do I need a DuploCloud account?
 
 No account, but three things: the ability to pull `quay.io/duplocloud/*` (run `docker login quay.io` if the
-pull is denied), an LLM key for the agent — Anthropic, Azure AI Foundry, or AWS Bedrock — and an **email
-address you can receive mail at**, because the stack is licensed. On an EC2 instance whose IAM role can already invoke Bedrock,
-`run.sh` offers a keyless option and you need no LLM key at all.
+pull is denied), access to an LLM for the agent — an Anthropic API key, AWS Bedrock, an
+[LLM gateway](llm-gateways.md), or your own Claude Code subscription (Azure AI Foundry also works, set by
+hand in `.env`) — and an **email address you can receive mail at**, because the stack is licensed. On an
+EC2 instance whose IAM role can already invoke Bedrock, `run.sh` offers a keyless option and you need no LLM
+key at all.
+
+### Can I use Gemini, GPT, or another non-Claude model?
+
+Yes, through an LLM gateway: option 3 in `./run.sh`'s menu. The agent speaks only the Anthropic Messages
+API, so a gateway that exposes an Anthropic-compatible endpoint (OpenRouter, Bifrost, LiteLLM, …) translates
+for it. `run.sh` doesn't deploy the gateway; you need one running already. See
+[LLM gateways](llm-gateways.md).
 
 ### Do I need a license key, and where does it come from?
 
@@ -65,8 +74,9 @@ Yes. Set `DUPLO_TARGET=remote` with `DUPLO_HOST` and `DUPLO_TOKEN` (an Administr
 
 ### Can I run it on Windows, WSL, or an ARM Mac?
 
-- **ARM Macs (Apple Silicon)** — yes. The studio image is amd64-only and runs under emulation;
-  `STUDIO_PLATFORM=linux/amd64` in `.env.example` handles this. Expect it to be slower than native.
+- **ARM Macs (Apple Silicon)** — yes, natively. The studio tags the kit pins publish arm64 alongside amd64
+  and the platform is unpinned, so the native image is pulled and nothing is emulated. A feature-branch tag
+  built for amd64 only (passed with `--studio-tag`) still runs emulated.
 - **Windows and WSL** — use WSL 2 with Ubuntu and run everything from inside it. Docker Compose v2 and
   `python3` are the only hard requirements and the scripts are POSIX shell. See
   [Windows: set up WSL](getting-started/windows-wsl.md).
@@ -117,8 +127,10 @@ survive — that directory is merged, not mirrored.
 
 The stack runs entirely on your machine. Three things leave it:
 
-- **Your LLM provider.** The agent sends prompts to Anthropic, Azure, or Bedrock using the key **you**
-  supply, under that provider's terms.
+- **Your LLM provider.** The agent sends prompts to the provider you chose — Anthropic, AWS Bedrock, Azure
+  AI Foundry, an [LLM gateway](llm-gateways.md) (and whichever model provider it forwards to), or Anthropic
+  under your own Claude Code subscription — using the credentials **you** supply, under that provider's
+  terms.
 - **Usage metrics**, if you opt in inside the UI — see the next question and [PRIVACY.md](../PRIVACY.md).
 - **Image pulls** from `quay.io`.
 
