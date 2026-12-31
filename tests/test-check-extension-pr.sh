@@ -33,10 +33,14 @@ set_manifest() {
 
 change() { echo "$1" > "$D/code.txt"; git -C "$REPO" commit -qam "$1"; }
 
-# bundle <fe entry file> [sdk]: the dist/agent.zip a host-mode build leaves, or dist/sdk-<sdk>/agent.zip for a
-# per-version build, with its frontend entry under fe/.
+# bundle <fe entry file> [sdk] [stamped sdkVersion]: the dist/agent.zip a host-mode build leaves, or
+# dist/sdk-<sdk>/agent.zip for a per-version build, with its frontend entry under fe/ and the sdkVersion the build
+# stamps into the bundle's manifest (1.0.6 unless given; "-" leaves it out).
 bundle() {
-  local p out; p="$(mktemp -d)"; mkdir -p "$p/fe"; cp "$D/manifest.json" "$p/"; echo x > "$p/fe/$1"
+  local p out stamp; p="$(mktemp -d)"; mkdir -p "$p/fe"; echo x > "$p/fe/$1"
+  stamp="${3:-1.0.6}"
+  if [ "$stamp" = - ]; then cp "$D/manifest.json" "$p/"
+  else jq --arg s "$stamp" '.sdkVersion=$s' "$D/manifest.json" > "$p/manifest.json"; fi
   out="$D/dist/${2:+sdk-$2/}agent.zip"
   mkdir -p "$(dirname "$out")"; rm -f "$out"; ( cd "$p" && zip -qr "$out" . ); rm -rf "$p"
 }
@@ -108,6 +112,31 @@ new_repo; set_manifest 0.1.1 '["duplo.demo/0.1.1/skills/provision-demo"]'; chang
 truncate -s 268435457 "$D/dist/agent.zip"
 OUT="$(run)"; RC=$?
 if [ "$RC" = 0 ] && grep -q "::warning.*268435456" <<<"$OUT"; then ok; else bad "rc=$RC out=$OUT"; fi
+
+t "warns about a built bundle with no sdkVersion"
+new_repo; set_manifest 0.1.1 '["duplo.demo/0.1.1/skills/provision-demo"]'; change two; bundle remoteEntry.json "" -
+OUT="$(run)"; RC=$?
+if [ "$RC" = 0 ] && grep -q "::warning.*no real sdkVersion" <<<"$OUT"; then ok; else bad "rc=$RC out=$OUT"; fi
+
+t "warns about a built bundle whose sdkVersion is the skill placeholder"
+new_repo; set_manifest 0.1.1 '["duplo.demo/0.1.1/skills/provision-demo"]'; change two; bundle remoteEntry.json "" REPLACED_BY_SKILL
+OUT="$(run)"; RC=$?
+if [ "$RC" = 0 ] && grep -q "::warning.*no real sdkVersion" <<<"$OUT"; then ok; else bad "rc=$RC out=$OUT"; fi
+
+t "warns about a built sdkVersion that cannot form a bucket key"
+new_repo; set_manifest 0.1.1 '["duplo.demo/0.1.1/skills/provision-demo"]'; change two; bundle remoteEntry.json "" "1.0.6 beta"
+OUT="$(run)"; RC=$?
+if [ "$RC" = 0 ] && grep -q "::warning.*sdkVersion.*cannot form" <<<"$OUT"; then ok; else bad "rc=$RC out=$OUT"; fi
+
+t "warns about a non-semver built sdkVersion in a Duplo org, and not elsewhere"
+new_repo; set_manifest 0.1.1 '["duplo.demo/0.1.1/skills/provision-demo"]'; change two; bundle remoteEntry.json "" v1.0.6
+OUT="$(GITHUB_REPOSITORY_OWNER=duplocloud run)"; RC=$?; OUT2="$(GITHUB_REPOSITORY_OWNER=acme run)"
+if [ "$RC" = 0 ] && grep -q "::warning.*sdkVersion.*not strict semver" <<<"$OUT" && ! grep -q "sdkVersion" <<<"$OUT2"; then ok; else bad "rc=$RC out=$OUT / $OUT2"; fi
+
+t "is quiet about a per-version bundle with a real sdkVersion"
+new_repo; set_manifest 0.1.1 '["duplo.demo/0.1.1/skills/provision-demo"]'; change two; bundle remoteEntry.json 1.0.7 1.0.7
+OUT="$(GITHUB_REPOSITORY_OWNER=duplocloud run)"; RC=$?
+if [ "$RC" = 0 ] && ! grep -q "::warning" <<<"$OUT"; then ok; else bad "rc=$RC out=$OUT"; fi
 
 t "warns about a version that cannot form a bucket key"
 new_repo; set_manifest '0.1.1 beta' '["duplo.demo/0.1.1 beta/skills/provision-demo"]'; change two
