@@ -161,7 +161,7 @@ Pin the published images the stack runs.
 | `AGENT_TAG` | `main-d27e511` | The `claude-code-agent` image that executes provisioning tickets. A `main` build — it carries no agent-specific changes. |
 | `UI_TAG` | `2a949c536be71efd4501dd60ca6fdda4f7b4676a` | The Angular portal image. A `duplo-ui` git SHA, pinned to a build that renders the license state. |
 | `XTERM_TAG` | `main-d323e0b` | The in-browser terminal image. |
-| `INSTALLER_TAG` | `main-0f401169` | The agent installer image. Its own keys are under [Installing an agent](../README.md#installing-an-agent). |
+| `INSTALLER_TAG` | `main-eb9eb02b` | The agent installer image. Its own keys are under [Installing an agent](../README.md#installing-an-agent). |
 | `STUDIO_PLATFORM` | *(unset)* | Platform override for the studio image. Leave unset: releases publish amd64 and arm64, so the native image resolves from the manifest. Set it only to force one arch against a single-arch registry. On Apple Silicon that then needs Rosetta. |
 
 `STUDIO_TAG` and `UI_TAG` are required — `run.sh` exits if either is empty:
